@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
-import com.github.junrar.Archive
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -76,7 +75,6 @@ object PageLoader {
         val files = when {
             ext in IMAGE_EXT -> listOf(copyToFile(ctx, uri, File(work, "0.$ext"))).also { onProgress(1, 1) }
             ext == "cbz" || ext == "zip" || ext == "epub" -> fromZip(ctx, uri, work, onProgress)
-            ext == "cbr" || ext == "rar" -> fromRar(ctx, uri, work, onProgress)
             ext == "pdf" -> fromPdf(ctx, uri, work, onProgress)
             else -> throw UnsupportedFormat("Formato não suportado: .$ext")
         }
@@ -150,28 +148,6 @@ object PageLoader {
         return out.sortedWith(compareBy(naturalOrder) { it.first }).map { it.second }
     }
 
-    private suspend fun fromRar(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
-        val tmp = copyToFile(ctx, uri, File(work, "_in.rar"))
-        val out = mutableListOf<Pair<String, File>>()
-        Archive(tmp).use { arc ->
-            val images = arc.fileHeaders.filter { h ->
-                !h.isDirectory &&
-                    h.fileName.replace('\\', '/').substringAfterLast('.', "").lowercase() in IMAGE_EXT
-            }
-            images.forEachIndexed { idx, h ->
-                currentCoroutineContext().ensureActive()
-                val hn = h.fileName.replace('\\', '/')
-                val f = File(work, "%05d_%s".format(idx, hn.substringAfterLast('/')))
-                FileOutputStream(f).use { arc.extractFile(h, it) }
-                out.add(hn to f)
-                onProgress(out.size, images.size)
-            }
-        }
-        tmp.delete()
-        if (out.isEmpty()) throw UnsupportedFormat("Nenhuma imagem no CBR")
-        return out.sortedWith(compareBy(naturalOrder) { it.first }).map { it.second }
-    }
-
     private suspend fun fromPdf(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
         val tmp = copyToFile(ctx, uri, File(work, "_in.pdf"))
         val pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -219,12 +195,10 @@ object PageLoader {
     /** Extensão pelo nome; sem extensão conhecida (comum no "Abrir com"), deduz pelo MIME. */
     private fun extensionOf(ctx: Context, uri: Uri, name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
-        if (ext in IMAGE_EXT || ext in setOf("cbz", "zip", "epub", "cbr", "rar", "pdf")) return ext
+        if (ext in IMAGE_EXT || ext in setOf("cbz", "zip", "epub", "pdf")) return ext
         val mime = ctx.contentResolver.getType(uri)?.lowercase() ?: return ext
         return when (mime) {
             "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
-            "application/vnd.comicbook-rar", "application/x-cbr",
-            "application/x-rar-compressed", "application/vnd.rar" -> "cbr"
             "application/zip" -> "zip"
             "application/epub+zip" -> "epub"
             "application/pdf" -> "pdf"

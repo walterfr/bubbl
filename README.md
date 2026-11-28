@@ -25,7 +25,7 @@ Bubbl. abre arquivos de quadrinho/mangá e deixa a leitura fluida numa ideia cen
 2. Abra o APK no celular. Na primeira vez o Android pede para **permitir a instalação de fontes desconhecidas** para o app que abriu o arquivo (navegador ou gerenciador de arquivos) — permita e confirme a instalação.
 3. Requer **Android 8.0+ (API 26)**.
 
-Depois de instalado, o Bubbl. aparece no **"Abrir com…"** de gerenciadores de arquivos e outros apps para CBZ, CBR, PDF e EPUB.
+Depois de instalado, o Bubbl. aparece no **"Abrir com…"** de gerenciadores de arquivos e outros apps para CBZ, PDF e EPUB.
 
 ## Recursos
 
@@ -45,7 +45,6 @@ Depois de instalado, o Bubbl. aparece no **"Abrir com…"** de gerenciadores de 
 | Formato | Como é lido |
 |---|---|
 | **CBZ / ZIP** | Imagens no arquivo (`java.util.zip`) |
-| **CBR / RAR** | [junrar](https://github.com/junrar/junrar) |
 | **PDF** | `PdfRenderer` nativo do Android (sem lib) |
 | **EPUB** (fixed-layout) | Imagens do container, ordem por nome |
 | **Imagens** | JPG · PNG · WEBP · GIF · BMP |

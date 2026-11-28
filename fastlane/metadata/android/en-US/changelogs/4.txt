@@ -1,0 +1,2 @@
+• 100% FOSS compliance for F-Droid: removed non-free junrar dependency (keeping native support for CBZ, ZIP, PDF, EPUB, images, and folders)
+• Gradle Wrapper 8.11.1 SHA-256 verification (distributionSha256Sum)

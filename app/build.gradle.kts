@@ -20,8 +20,8 @@ android {
         applicationId = "com.bubbl.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
     }
     signingConfigs {
         if (releaseKeystore != null) {
@@ -82,8 +82,6 @@ dependencies {
 
     // Pan/zoom + tiling de imagens grandes de mangá
     implementation("com.davemorrissey.labs:subsampling-scale-image-view-androidx:3.10.0")
-    // CBR (RAR). PDF usa PdfRenderer nativo, CBZ/EPUB usam java.util.zip.
-    implementation("com.github.junrar:junrar:7.5.5")
 
     testImplementation("junit:junit:4.13.2")
 }

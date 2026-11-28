@@ -37,7 +37,6 @@ A decisão central: **todo formato vira uma `List<Uri>` de imagens**, então o
 visualizador é único e burro. Estratégia por formato:
 
 - **CBZ/ZIP/EPUB** — `ZipInputStream`, extrai entradas de imagem pro `cacheDir`.
-- **CBR/RAR** — junrar `Archive.extractFile` pro `cacheDir`.
 - **PDF** — `PdfRenderer` renderiza cada página (~2000px de largura) em JPEG (q=90) no cache.
 - **Imagem única** — copiada pro cache.
 - **Pasta** — `DocumentFile.listFiles()` filtra imagens; usa os `content://` direto.

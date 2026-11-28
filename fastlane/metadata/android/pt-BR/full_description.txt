@@ -3,7 +3,7 @@ Bubbl. é um leitor de mangás e quadrinhos para Android focado numa ideia centr
 Recursos:
 • Zoom inteligente no balão: um toque detecta o balão sob o dedo (claros, com retícula ou escuros/invertidos), recorta na silhueta e infla 2x mantendo-o dentro da tela. Toque diretamente em outro balão para saltar para ele.
 • Zoom livre da página: toque duplo ou pinça, com tiling de alta resolução (SubsamplingScaleImageView) sem estourar memória.
-• Formatos suportados: CBZ, CBR, PDF (PdfRenderer nativo), EPUB (fixed-layout), ZIP, RAR, imagens avulsas e pastas (SAF).
+• Formatos suportados: CBZ, PDF (PdfRenderer nativo), EPUB (fixed-layout), ZIP, imagens avulsas e pastas (SAF).
 • Leitura de mangá (RTL): alterne esquerda→direita e direita→esquerda por livro, com slider sincronizado.
 • Continuar lendo: salva a última página automaticamente e lista os 10 livros recentes na tela inicial, com reabertura instantânea via cache.
 • Controles práticos: troca de página por deslize, slider ou botões físicos de volume.

@@ -3,7 +3,7 @@ Bubbl. is a lightweight Android comic and manga reader built around one core ide
 Features:
 • Smart balloon zoom: single-tap a speech balloon (light, screentone, or dark/inverted) to crop its silhouette and inflate it 2x while keeping it clamped inside screen edges. Tap another balloon directly to jump to it.
 • Smooth page pan & zoom: double-tap or pinch to zoom the full page, backed by high-resolution tiling (SubsamplingScaleImageView) with low memory usage.
-• Multiple formats: CBZ, CBR, PDF (native PdfRenderer), fixed-layout EPUB, ZIP, RAR, single images, and folders (SAF).
+• Multiple formats: CBZ, PDF (native PdfRenderer), fixed-layout EPUB, ZIP, single images, and folders (SAF).
 • Manga mode (RTL): toggle left-to-right or right-to-left reading direction per book, with an inverted page slider.
 • Continue reading: automatically saves your last page and lists up to 10 recent books on the home screen with instant cache reopening.
 • Convenient controls: turn pages via swipe, slider, or hardware volume keys.

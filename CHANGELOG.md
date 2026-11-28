@@ -5,6 +5,15 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.2.2] - 2026-11-28
+
+### Alterado
+- **Conformidade F-Droid (100% FOSS)**: removida a dependência `junrar` (licença
+  UnRAR não-livre no scanner do F-Droid), mantendo suporte 100% nativo a
+  CBZ/ZIP, PDF, EPUB, imagens e pastas.
+- **Gradle Wrapper 8.11.1 verificado**: atualizado `gradle-wrapper.jar` para
+  8.11.1 e adicionado `distributionSha256Sum` em `gradle-wrapper.properties`.
+
 ## [0.2.1] - 2026-11-28
 
 ### Adicionado

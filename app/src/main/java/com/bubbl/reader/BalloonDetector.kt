@@ -136,7 +136,7 @@ object BalloonDetector {
                 threshold,
                 contours,
                 hierarchy,
-                Imgproc.RETR_EXTERNAL,
+                Imgproc.RETR_LIST,
                 Imgproc.CHAIN_APPROX_SIMPLE
             )
 
@@ -166,7 +166,9 @@ object BalloonDetector {
                 )
                 if (distance > localRadius) continue
 
-                val score = (fillRatio.toFloat() * 4.0f) - ((distance / localRadius).toFloat() * 1.5f)
+                // Bônus para contornos mais justos (balão dentro de quadro > borda do quadro)
+                val tightnessBonus = (1.0f - (area.toDouble() / maxArea).toFloat()).coerceIn(0f, 1f) * 1.5f
+                val score = (fillRatio.toFloat() * 4.0f) - ((distance / localRadius).toFloat() * 1.5f) + tightnessBonus
                 if (score > bestScore) {
                     bestScore = score
                     best = Bounds(box.x, box.y, box.x + box.width, box.y + box.height)
@@ -373,8 +375,54 @@ object BalloonDetector {
         val area = (x1 - x0) * (y1 - y0)
         if (count < MASK_MIN_FILL * area) {
             for (y in y0 until y1) for (x in x0 until x1) seen[y * w + x] = true
+        } else {
+            fillInteriorHoles(seen, w, h, box)
         }
         return seen
+    }
+
+    /**
+     * Preenche buracos internos (texto grosso, pontuação, retículas) completamente cercados
+     * pela silhueta do balão dentro do bbox, preservando o contorno externo exato.
+     */
+    internal fun fillInteriorHoles(seen: BooleanArray, w: Int, h: Int, box: Bounds) {
+        val x0 = box.left.coerceIn(0, w); val x1 = box.right.coerceIn(0, w)
+        val y0 = box.top.coerceIn(0, h); val y1 = box.bottom.coerceIn(0, h)
+        if (x1 <= x0 || y1 <= y0) return
+
+        val exterior = BooleanArray(w * h)
+        val stack = IntArray((x1 - x0) * (y1 - y0))
+        var sp = 0
+
+        fun pushExt(idx: Int) {
+            if (!seen[idx] && !exterior[idx]) {
+                exterior[idx] = true
+                stack[sp++] = idx
+            }
+        }
+
+        for (x in x0 until x1) {
+            pushExt(y0 * w + x)
+            pushExt((y1 - 1) * w + x)
+        }
+        for (y in y0 until y1) {
+            pushExt(y * w + x0)
+            pushExt(y * w + (x1 - 1))
+        }
+
+        while (sp > 0) {
+            val idx = stack[--sp]
+            val x = idx % w; val y = idx / w
+            if (x > x0)     pushExt(idx - 1)
+            if (x < x1 - 1) pushExt(idx + 1)
+            if (y > y0)     pushExt(idx - w)
+            if (y < y1 - 1) pushExt(idx + w)
+        }
+
+        for (y in y0 until y1) for (x in x0 until x1) {
+            val idx = y * w + x
+            if (!exterior[idx]) seen[idx] = true
+        }
     }
 
     /**
@@ -434,22 +482,40 @@ object BalloonDetector {
         return sp + 1
     }
 
-    /** Se o toque caiu em pixel escuro cercado de claro (texto no balão), acha claro perto. */
-    private fun adjustSeed(px: IntArray, w: Int, h: Int, sx: Int, sy: Int): Int? {
+    /**
+     * Se o toque caiu em texto dentro do balão (escuro em balão claro/retícula, ou
+     * claro em balão escuro/invertido), re-semeia p/ um pixel do interior do balão.
+     */
+    internal fun adjustSeed(px: IntArray, w: Int, h: Int, sx: Int, sy: Int): Int? {
+        if (sx !in 0 until w || sy !in 0 until h) return null
         val here = lum(px[sy * w + sx])
-        if (here >= 128) return null
-        val r = 12
+        if (here in 120..150) return null
+        val r = 14
         var sum = 0; var cnt = 0
-        var bestIdx = -1; var bestLum = here
+        var bestIdx = -1; var bestLum = here; var bestDist = Int.MAX_VALUE
+        var minIdx = -1; var minLum = here; var minDist = Int.MAX_VALUE
         for (dy in -r..r) for (dx in -r..r) {
             val x = sx + dx; val y = sy + dy
             if (x !in 0 until w || y !in 0 until h) continue
             val l = lum(px[y * w + x]); sum += l; cnt++
-            if (l > bestLum) { bestLum = l; bestIdx = y * w + x }
+            val d2 = dx * dx + dy * dy
+            if (l > bestLum + 4 || (l >= bestLum - 4 && l > here && d2 < bestDist)) {
+                if (l > bestLum) bestLum = l
+                bestIdx = y * w + x
+                bestDist = d2
+            }
+            if (l < minLum - 4 || (l <= minLum + 4 && l < here && d2 < minDist)) {
+                if (l < minLum) minLum = l
+                minIdx = y * w + x
+                minDist = d2
+            }
         }
         val mean = if (cnt > 0) sum / cnt else here
-        // vizinhança majoritariamente clara e achamos um pixel claro -> re-semeia
-        return if (mean > 150 && bestLum > 180 && bestIdx >= 0) bestIdx else null
+        // Texto escuro em balão claro ou com retícula -> re-semeia no interior claro
+        if (here < 120 && mean > 135 && bestLum > 160 && bestIdx >= 0) return bestIdx
+        // Texto claro em balão escuro/invertido -> re-semeia no interior escuro
+        if (here > 150 && mean < 100 && minLum < 60 && minIdx >= 0) return minIdx
+        return null
     }
 
     private fun lum(c: Int): Int {

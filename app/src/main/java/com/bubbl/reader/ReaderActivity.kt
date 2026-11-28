@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -57,11 +58,15 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var overlay: View
     private lateinit var balloonImage: ImageView
     private var balloonBmp: Bitmap? = null
+    private var activePageView: SubsamplingScaleImageView? = null
+    private var activePageUri: Uri? = null
+    private var activeBalloonRect: Rect? = null
 
     private var key: String? = null
     private var pages: List<Uri> = emptyList()
     private var rtl = false
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_reader)
@@ -78,7 +83,15 @@ class ReaderActivity : AppCompatActivity() {
         val cutout = WindowInsetsCompat.Type.displayCutout()
         findViewById<View>(R.id.chromeTop).padForInsets(cutout, bottom = false)
         findViewById<View>(R.id.chromeBottom).padForInsets(cutout, top = false)
-        overlay.setOnClickListener { hideBalloon() }
+        val overlayDetector = GestureDetector(this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean = true
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    onOverlayTap(e.x, e.y)
+                    return true
+                }
+            })
+        overlay.setOnTouchListener { _, ev -> overlayDetector.onTouchEvent(ev) }
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
 
         // Back fecha o overlay antes de sair
@@ -154,6 +167,10 @@ class ReaderActivity : AppCompatActivity() {
 
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
+                if (overlay.visibility == View.VISIBLE) hideBalloon()
+                activePageView = null
+                activePageUri = null
+                activeBalloonRect = null
                 updateChrome(position)
                 savePage(position)
             }
@@ -208,6 +225,8 @@ class ReaderActivity : AppCompatActivity() {
 
     /** Toque numa página: tenta isolar o balão; se não achar, zoom no ponto. */
     private fun onTap(view: SubsamplingScaleImageView, uri: Uri, sx: Float, sy: Float) {
+        activePageView = view
+        activePageUri = uri
         val srcW = view.sWidth
         val srcH = view.sHeight
         lifecycleScope.launch {
@@ -220,22 +239,72 @@ class ReaderActivity : AppCompatActivity() {
 
             // Toque único só amplia o balão. Sem balão: nada.
             // Zoom normal do documento = toque duplo (tratado pelo SubsamplingScaleImageView).
-            if (bmp != null && det != null) showBalloon(view, det.rect, bmp)
+            if (bmp != null && det != null) {
+                activeBalloonRect = det.rect
+                showBalloon(view, det.rect, bmp)
+            }
         }
     }
 
-    /** Posiciona o balão sobre onde ele está na página e infla ~2x no lugar. */
+    /** Toque com overlay aberto: pula direto p/ outro balão ou fecha se tocar no atual/vazio. */
+    private fun onOverlayTap(vx: Float, vy: Float) {
+        val view = activePageView
+        val uri = activePageUri
+        if (view == null || uri == null || !view.isReady || isInsideBalloonImage(vx, vy)) {
+            hideBalloon()
+            return
+        }
+        val pt = view.viewToSourceCoord(vx, vy)
+        if (pt == null) {
+            hideBalloon()
+            return
+        }
+        val srcW = view.sWidth
+        val srcH = view.sHeight
+        val currentRect = activeBalloonRect
+        lifecycleScope.launch {
+            val det = withContext(Dispatchers.Default) {
+                BalloonDetector.detect(contentResolver, uri, pt.x, pt.y, srcW, srcH)
+            }
+            if (det != null && det.rect != currentRect) {
+                val bmp = withContext(Dispatchers.IO) {
+                    BalloonDetector.shapedCrop(contentResolver, uri, det)
+                }
+                if (bmp != null) {
+                    activeBalloonRect = det.rect
+                    showBalloon(view, det.rect, bmp)
+                    return@launch
+                }
+            }
+            hideBalloon()
+        }
+    }
+
+    private fun isInsideBalloonImage(vx: Float, vy: Float): Boolean {
+        val cx = balloonImage.left + balloonImage.width / 2f + balloonImage.translationX
+        val cy = balloonImage.top + balloonImage.height / 2f + balloonImage.translationY
+        val halfW = balloonImage.width * balloonImage.scaleX / 2f
+        val halfH = balloonImage.height * balloonImage.scaleY / 2f
+        return vx in (cx - halfW)..(cx + halfW) && vy in (cy - halfH)..(cy + halfH)
+    }
+
+    /** Posiciona o balão sobre onde ele está na página e infla ~2x mantendo dentro da tela. */
     private fun showBalloon(view: SubsamplingScaleImageView, rect: Rect, bmp: Bitmap) {
         val tl = view.sourceToViewCoord(rect.left.toFloat(), rect.top.toFloat())
         val br = view.sourceToViewCoord(rect.right.toFloat(), rect.bottom.toFloat())
         if (tl == null || br == null) { bmp.recycle(); return }
 
+        val p = BalloonLayout.place(
+            tl.x, tl.y, br.x, br.y,
+            overlay.width.takeIf { it > 0 } ?: view.width,
+            overlay.height.takeIf { it > 0 } ?: view.height
+        )
         val lp = balloonImage.layoutParams as FrameLayout.LayoutParams
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.width = (br.x - tl.x).toInt().coerceAtLeast(1)
-        lp.height = (br.y - tl.y).toInt().coerceAtLeast(1)
-        lp.leftMargin = tl.x.toInt()
-        lp.topMargin = tl.y.toInt()
+        lp.width = p.width
+        lp.height = p.height
+        lp.leftMargin = p.left
+        lp.topMargin = p.top
         balloonImage.layoutParams = lp
 
         balloonBmp?.recycle()
@@ -243,23 +312,56 @@ class ReaderActivity : AppCompatActivity() {
         balloonImage.setImageBitmap(bmp)
         balloonImage.scaleX = 1f
         balloonImage.scaleY = 1f
+        balloonImage.translationX = 0f
+        balloonImage.translationY = 0f
 
+        overlay.animate().cancel()
+        balloonImage.animate().cancel()
+        val wasVisible = overlay.visibility == View.VISIBLE && overlay.alpha > 0.5f
         overlay.visibility = View.VISIBLE
-        overlay.alpha = 0f
-        overlay.animate().alpha(1f).setDuration(120).start()
-        // infla no centro do próprio balão (dobra de tamanho)
-        balloonImage.animate().scaleX(2f).scaleY(2f)
+        if (!wasVisible) {
+            overlay.alpha = 0f
+            overlay.animate().alpha(1f).setDuration(120).start()
+        } else {
+            overlay.alpha = 1f
+        }
+        // infla no centro do próprio balão e desloca se encostar na borda da tela
+        balloonImage.animate()
+            .scaleX(p.scale).scaleY(p.scale)
+            .translationX(p.translationX).translationY(p.translationY)
             .setDuration(260).setInterpolator(OvershootInterpolator(1.4f)).start()
     }
 
     private fun hideBalloon() {
-        balloonImage.animate().scaleX(1f).scaleY(1f).setDuration(150).withEndAction {
-            overlay.visibility = View.GONE
-            balloonImage.setImageDrawable(null)
-            balloonBmp?.recycle()
-            balloonBmp = null
-        }.start()
+        activeBalloonRect = null
+        balloonImage.animate()
+            .scaleX(1f).scaleY(1f)
+            .translationX(0f).translationY(0f)
+            .setDuration(150).withEndAction {
+                overlay.visibility = View.GONE
+                balloonImage.setImageDrawable(null)
+                balloonBmp?.recycle()
+                balloonBmp = null
+            }.start()
         overlay.animate().alpha(0f).setDuration(150).start()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (pages.isNotEmpty()) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (overlay.visibility == View.VISIBLE) hideBalloon()
+                    pager.currentItem = (pager.currentItem + 1).coerceAtMost(pages.lastIndex)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (overlay.visibility == View.VISIBLE) hideBalloon()
+                    pager.currentItem = (pager.currentItem - 1).coerceAtLeast(0)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {

@@ -28,8 +28,8 @@ gravado pelo reader, lido pela Home ("Continuar lendo") e pelo reader.
 | [`PageLoader.kt`](../app/src/main/java/com/bubbl/reader/PageLoader.kt) | Converte qualquer entrada numa lista ordenada de `Uri` de página. Funções `suspend`, canceláveis, com callback de progresso. |
 | [`BookHolder.kt`](../app/src/main/java/com/bubbl/reader/BookHolder.kt) | Singleton que passa as páginas (e o Uri de origem delas) entre Activities sem estourar o tamanho do Intent. |
 | [`ReadingStore.kt`](../app/src/main/java/com/bubbl/reader/ReadingStore.kt) | Persistência por livro (chave = Uri de origem): pasta, título, última página, total, direção e último acesso. SharedPreferences + JSON (`org.json`). |
-| [`Recents.kt`](../app/src/main/java/com/bubbl/reader/Recents.kt) | Lógica pura (testada em JVM): ordenar/deduplicar/limitar recentes a 10 e mapear página ↔ slider em LTR/RTL. |
-| [`ReaderActivity.kt`](../app/src/main/java/com/bubbl/reader/ReaderActivity.kt) | ViewPager2 de páginas, modo imersivo, chrome (voltar/direção/slider), o gesto de zoom e o salvamento da página. |
+| [`Recents.kt`](../app/src/main/java/com/bubbl/reader/Recents.kt) | Lógica pura (testada em JVM): ordenar/deduplicar/limitar recentes a 10, mapear página ↔ slider em LTR/RTL e calcular o enquadramento (`BalloonLayout`) do balão ampliado dentro das bordas da tela. |
+| [`ReaderActivity.kt`](../app/src/main/java/com/bubbl/reader/ReaderActivity.kt) | ViewPager2 de páginas, modo imersivo, chrome (voltar/direção/slider), navegação por botões de volume, o gesto de zoom (com troca direta entre balões) e o salvamento da página. |
 
 ## Pipeline de páginas
 
@@ -38,9 +38,10 @@ visualizador é único e burro. Estratégia por formato:
 
 - **CBZ/ZIP/EPUB** — `ZipInputStream`, extrai entradas de imagem pro `cacheDir`.
 - **CBR/RAR** — junrar `Archive.extractFile` pro `cacheDir`.
-- **PDF** — `PdfRenderer` renderiza cada página (~2000px de largura) em PNG no cache.
+- **PDF** — `PdfRenderer` renderiza cada página (~2000px de largura) em JPEG (q=90) no cache.
 - **Imagem única** — copiada pro cache.
 - **Pasta** — `DocumentFile.listFiles()` filtra imagens; usa os `content://` direto.
+- **Reuso de cache (`cacheDir/book/.source`)** — ao terminar a extração, grava o `Uri` de origem e a ordem natural dos arquivos em `.source`; reabrir o mesmo livro (dos recentes ou após morte do processo) reusa o cache instantaneamente sem re-extrair.
 
 Arquivos extraídos viram `file://` Uris, e o `SubsamplingScaleImageView` faz
 **tiling** deles — essencial para páginas de mangá em alta resolução sem OOM.
@@ -90,23 +91,28 @@ Toque numa página em `ReaderActivity`:
 
 1. `viewToSourceCoord` converte o toque em coordenada da imagem.
 2. [`BalloonDetector`](../app/src/main/java/com/bubbl/reader/BalloonDetector.kt)
-   acha o bounding box do balão em cascata, parando no primeiro que acertar:
+   ajusta a semente se o toque caiu sobre texto escuro em balão claro/retícula
+   ou texto claro em balão escuro/invertido (`adjustSeed`), e acha o bounding box
+   do balão em cascata, parando no primeiro que acertar:
    1. **flood-fill local** — cresce a região de brilho parecido num raio em
       torno do toque; rejeita se vazar (fração/área de preenchimento);
    2. **contornos OpenCV** — limiar adaptativo + fechamento morfológico +
-      `findContours`, considera apenas contornos que contêm o ponto tocado e
-      escolhe o mais cheio/próximo. Se a lib nativa não carregar, este passo é
+      `findContours(RETR_LIST)` (inclui contornos internos aos quadros),
+      considera apenas contornos que contêm o ponto tocado e prioriza contornos
+      cheios, próximos e justos. Se a lib nativa não carregar, este passo é
       pulado;
    3. **flood-fill global** — sem limite de raio.
 
    A silhueta sai de um flood-fill **restrito ao bbox** encontrado
-   (`regionMask`); se ficar esparsa (toque no texto, contorno do OpenCV), usa o
-   bbox inteiro — a máscara nunca sai vazia.
+   (`regionMask`), preenchendo buracos internos (`fillInteriorHoles`, para que
+   letras grossas/kanji não fiquem vazados); se ficar esparsa, usa o bbox
+   inteiro — a máscara nunca sai vazia.
 3. Achou o balão: recorta nítido com `BitmapRegionDecoder` e **mascara no formato
    da silhueta** (máscara alpha da região dilatada, via `PorterDuff.DST_IN`),
    posiciona o recorte **sobre onde o balão está** (`sourceToViewCoord`) e
-   **infla ~2x no lugar** (anima `scaleX/scaleY`), com a página levemente
-   escurecida atrás. Toque fecha.
+   **infla ~2x no lugar** com clampeamento nas bordas da tela (`BalloonLayout`),
+   com a página levemente escurecida atrás. Tocar em outro balão com o overlay
+   aberto já salta direto para ele; tocar fora ou dentro do balão ampliado fecha.
 4. Não achou balão: o toque único não faz nada.
 
 **Toque único** só amplia balão; **toque duplo** dá o zoom normal do documento

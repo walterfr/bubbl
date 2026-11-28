@@ -115,4 +115,56 @@ class BalloonDetectorTest {
             )
         )
     }
+
+    /** Texto grosso (ex.: bloco 7x7 preto) dentro do balão deve ser preenchido na silhueta, sem afetar o exterior. */
+    @Test fun regionMaskFillsLargeInteriorHolesWithoutTouchingExterior() {
+        val w = 50; val h = 50
+        val px = IntArray(w * h) { BLACK }
+        // Balão oval/losango ou retangular menor que o bbox para ter pixels externos dentro do bbox
+        // Balão branco em x=[12,37], y=[12,37], mas bbox um pouco mais largo x=[8,42], y=[8,42]
+        for (y in 12..37) for (x in 12..37) px[y * w + x] = WHITE
+        // Bloco 7x7 de "texto em negrito" preto bem no meio do balão: x=[22,28], y=[22,28]
+        for (y in 22..28) for (x in 22..28) px[y * w + x] = BLACK
+
+        val box = BalloonDetector.Bounds(8, 8, 42, 42)
+        val mask = BalloonDetector.regionMask(px, w, h, 15, 15, 45, box)
+
+        // Todo o bloco 7x7 interno ao balão deve ficar true na máscara (buraco preenchido)
+        for (y in 22..28) for (x in 22..28) {
+            assertTrue("Esperava buraco interno preenchido em ($x, $y)", mask[y * w + x])
+        }
+        // Pixels fora do balão (mesmo dentro do bbox) devem continuar false
+        assertFalse(mask[9 * w + 9])
+        assertFalse(mask[40 * w + 40])
+        assertFalse(mask[2 * w + 2])
+        assertEquals(26 * 26, mask.count { it })
+    }
+
+    /** adjustSeed deve sair de texto escuro para o interior claro (inclusive em balão com retícula/cinza claro). */
+    @Test fun adjustSeedReseedsFromDarkTextInsideLightBalloon() {
+        val w = 40; val h = 40
+        val screentoneLight = 0xFFD0D0D0.toInt() // lum ~208
+        val px = IntArray(w * h) { screentoneLight }
+        // Traço de texto preto de 3x3 no centro (20, 20)
+        for (y in 19..21) for (x in 19..21) px[y * w + x] = BLACK
+
+        val seed = BalloonDetector.adjustSeed(px, w, h, 20, 20)
+        assertNotNull(seed)
+        val sx = seed!! % w; val sy = seed / w
+        assertEquals(screentoneLight, px[sy * w + sx])
+    }
+
+    /** adjustSeed deve sair de texto branco para o interior escuro em balão invertido/preto. */
+    @Test fun adjustSeedReseedsFromLightTextInsideDarkInvertedBalloon() {
+        val w = 40; val h = 40
+        val darkInterior = 0xFF181818.toInt() // lum ~24
+        val px = IntArray(w * h) { darkInterior }
+        // Letra branca 3x3 em (20, 20) dentro do balão escuro
+        for (y in 19..21) for (x in 19..21) px[y * w + x] = WHITE
+
+        val seed = BalloonDetector.adjustSeed(px, w, h, 20, 20)
+        assertNotNull(seed)
+        val sx = seed!! % w; val sy = seed / w
+        assertEquals(darkInterior, px[sy * w + sx])
+    }
 }

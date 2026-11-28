@@ -63,16 +63,48 @@ object PageLoader {
     suspend fun load(ctx: Context, uri: Uri, onProgress: LoadProgress = { _, _ -> }): List<Uri> {
         val name = displayName(ctx, uri)
         BookHolder.title = name.substringBeforeLast('.')
-        val work = freshDir(ctx)
+        val sourceKey = uri.toString()
+        val bookDir = File(ctx.cacheDir, "book")
 
+        cachedPagesIn(bookDir, sourceKey)?.let { cached ->
+            onProgress(cached.size, cached.size)
+            return cached.map { Uri.fromFile(it) }
+        }
+
+        val work = freshDir(ctx)
         val ext = extensionOf(ctx, uri, name)
-        return when {
-            ext in IMAGE_EXT -> listOf(copyTo(ctx, uri, File(work, "0.$ext"))).also { onProgress(1, 1) }
+        val files = when {
+            ext in IMAGE_EXT -> listOf(copyToFile(ctx, uri, File(work, "0.$ext"))).also { onProgress(1, 1) }
             ext == "cbz" || ext == "zip" || ext == "epub" -> fromZip(ctx, uri, work, onProgress)
             ext == "cbr" || ext == "rar" -> fromRar(ctx, uri, work, onProgress)
             ext == "pdf" -> fromPdf(ctx, uri, work, onProgress)
             else -> throw UnsupportedFormat("Formato não suportado: .$ext")
         }
+        writeCacheManifest(work, sourceKey, files)
+        return files.map { Uri.fromFile(it) }
+    }
+
+    /**
+     * Devolve as páginas em cache se `.source` bater com [expectedSourceKey] e todos os
+     * arquivos listados no manifesto existirem; caso contrário, devolve `null`.
+     */
+    internal fun cachedPagesIn(dir: File, expectedSourceKey: String): List<File>? {
+        val manifest = File(dir, ".source")
+        if (!manifest.isFile) return null
+        val lines = manifest.readLines()
+        if (lines.size < 2 || lines[0] != expectedSourceKey) return null
+        val files = lines.drop(1).filter { it.isNotEmpty() }.map { File(dir, it) }
+        return files.takeIf { it.isNotEmpty() && it.all(File::isFile) }
+    }
+
+    /** Grava `.source` (linha 1 = chave da origem, linhas 2..N = nomes na ordem final) após extração. */
+    internal fun writeCacheManifest(dir: File, sourceKey: String, files: List<File>) {
+        File(dir, ".source").writeText(
+            buildString {
+                append(sourceKey)
+                for (f in files) append('\n').append(f.name)
+            }
+        )
     }
 
     /** Pasta escolhida via ACTION_OPEN_DOCUMENT_TREE. */
@@ -94,7 +126,7 @@ object PageLoader {
 
     // ---- formatos ----
 
-    private suspend fun fromZip(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<Uri> {
+    private suspend fun fromZip(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
         val out = mutableListOf<Pair<String, File>>()
         ctx.contentResolver.openInputStream(uri)!!.use { ins ->
             ZipInputStream(ins).use { zip ->
@@ -115,10 +147,10 @@ object PageLoader {
             }
         }
         if (out.isEmpty()) throw UnsupportedFormat("Nenhuma imagem no arquivo")
-        return out.sortedWith(compareBy(naturalOrder) { it.first }).map { Uri.fromFile(it.second) }
+        return out.sortedWith(compareBy(naturalOrder) { it.first }).map { it.second }
     }
 
-    private suspend fun fromRar(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<Uri> {
+    private suspend fun fromRar(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
         val tmp = copyToFile(ctx, uri, File(work, "_in.rar"))
         val out = mutableListOf<Pair<String, File>>()
         Archive(tmp).use { arc ->
@@ -137,13 +169,13 @@ object PageLoader {
         }
         tmp.delete()
         if (out.isEmpty()) throw UnsupportedFormat("Nenhuma imagem no CBR")
-        return out.sortedWith(compareBy(naturalOrder) { it.first }).map { Uri.fromFile(it.second) }
+        return out.sortedWith(compareBy(naturalOrder) { it.first }).map { it.second }
     }
 
-    private suspend fun fromPdf(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<Uri> {
+    private suspend fun fromPdf(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
         val tmp = copyToFile(ctx, uri, File(work, "_in.pdf"))
         val pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
-        val pages = mutableListOf<Uri>()
+        val pages = mutableListOf<File>()
         PdfRenderer(pfd).use { renderer ->
             for (i in 0 until renderer.pageCount) {
                 currentCoroutineContext().ensureActive()
@@ -155,10 +187,10 @@ object PageLoader {
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    val f = File(work, "%05d.png".format(i))
-                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    val f = File(work, "%05d.jpg".format(i))
+                    FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
                     bmp.recycle()
-                    pages.add(Uri.fromFile(f))
+                    pages.add(f)
                     onProgress(pages.size, renderer.pageCount)
                 }
             }
@@ -176,9 +208,6 @@ object PageLoader {
         d.mkdirs()
         return d
     }
-
-    private fun copyTo(ctx: Context, uri: Uri, dest: File): Uri =
-        Uri.fromFile(copyToFile(ctx, uri, dest))
 
     private fun copyToFile(ctx: Context, uri: Uri, dest: File): File {
         ctx.contentResolver.openInputStream(uri)!!.use { ins ->

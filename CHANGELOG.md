@@ -6,6 +6,21 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 ## [Não lançado]
 
 ### Adicionado
+- **Enquadramento do balão nas bordas da tela (`BalloonLayout`)**: balões
+  próximos às bordas da página deslizam o necessário ao inflar 2x para nunca
+  cortarem para fora da tela.
+- **Troca direta entre balões**: com um balão ampliado aberto, tocar em outro
+  balão da página já abre o novo balão direto sem precisar fechar o anterior.
+- **Navegação por botões de volume**: Volume - avança página e Volume + volta
+  página no leitor.
+- **Reuso instantâneo do cache (`cacheDir/book/.source`)**: reabrir o último
+  livro (pelo "Continuar lendo" ou após morte do processo) reusa as páginas já
+  extraídas em 0 ms.
+- **Balões escuros/invertidos, buracos internos e contornos internos de quadros**:
+  `adjustSeed` re-semeia ao tocar em texto claro dentro de balão escuro;
+  `regionMask` preenche buracos internos de letras grossas (`fillInteriorHoles`);
+  OpenCV usa `RETR_LIST` com bônus de justeza para detectar balões dentro de
+  quadros fechados.
 - **Continuar de onde parou**: a última página de cada livro é salva (ao trocar
   de página e no `onPause`) e o reader reabre nela.
 - **"Continuar lendo"** na Home: até 10 livros recentes com título e

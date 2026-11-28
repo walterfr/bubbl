@@ -75,3 +75,76 @@ object PageSlider {
         return Recents.clampPage(if (rtl) total - v else v - 1, total)
     }
 }
+
+/** Posição, escala e deslocamento p/ manter o balão inflado dentro da tela. */
+data class ClampedPlacement(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+    val scale: Float,
+    val translationX: Float,
+    val translationY: Float
+)
+
+/**
+ * Calcula o layout do balão ampliado sobre a página garantindo que o retângulo
+ * escalado pelo centro não ultrapasse as bordas do container (respeitando [margin]).
+ */
+object BalloonLayout {
+
+    fun place(
+        tlX: Float,
+        tlY: Float,
+        brX: Float,
+        brY: Float,
+        containerW: Int,
+        containerH: Int,
+        targetScale: Float = 2f,
+        margin: Int = 12
+    ): ClampedPlacement {
+        val left = tlX.toInt()
+        val top = tlY.toInt()
+        val width = (brX - tlX).toInt().coerceAtLeast(1)
+        val height = (brY - tlY).toInt().coerceAtLeast(1)
+
+        val maxAvailW = (containerW - 2 * margin).coerceAtLeast(1)
+        val maxAvailH = (containerH - 2 * margin).coerceAtLeast(1)
+        val scale = minOf(
+            targetScale,
+            maxAvailW.toFloat() / width,
+            maxAvailH.toFloat() / height
+        ).coerceAtLeast(1f)
+
+        val cx = left + width / 2f
+        val cy = top + height / 2f
+        val scaledHalfW = width * scale / 2f
+        val scaledHalfH = height * scale / 2f
+        val scaledLeft = cx - scaledHalfW
+        val scaledRight = cx + scaledHalfW
+        val scaledTop = cy - scaledHalfH
+        val scaledBottom = cy + scaledHalfH
+
+        val tx = when {
+            scaledLeft < margin -> margin - scaledLeft
+            scaledRight > containerW - margin -> (containerW - margin) - scaledRight
+            else -> 0f
+        }
+        val ty = when {
+            scaledTop < margin -> margin - scaledTop
+            scaledBottom > containerH - margin -> (containerH - margin) - scaledBottom
+            else -> 0f
+        }
+
+        return ClampedPlacement(
+            left = left,
+            top = top,
+            width = width,
+            height = height,
+            scale = scale,
+            translationX = tx,
+            translationY = ty
+        )
+    }
+}
+

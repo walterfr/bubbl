@@ -12,3 +12,6 @@
 # keystores de assinatura nunca vao pro repo
 *.jks
 *.keystore
+*KEYSTORE*
+SECRETS*
+*.apk

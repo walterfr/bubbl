@@ -1,0 +1,6 @@
+• Automatic screen-edge clamping when inflating speech balloons 2x
+• Direct balloon-to-balloon tap switching and support for dark/inverted balloons
+• Interior hole filling in balloon silhouette masks and inner panel contour detection
+• Hardware volume key page navigation
+• Instant cache reuse when reopening the current book and faster PDF rendering
+• Fastlane metadata and reproducible build config for F-Droid / IzzyOnDroid

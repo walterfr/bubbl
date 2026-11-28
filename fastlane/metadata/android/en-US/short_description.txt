@@ -1,0 +1,1 @@
+Comic and manga reader with instant tap-to-zoom on speech balloons.

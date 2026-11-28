@@ -1,0 +1,4 @@
+• Zoom no formato da silhueta do balão (2x no toque único) com enquadramento automático nas bordas da tela
+• Salto direto entre balões e suporte a balões escuros/invertidos
+• Continuar lendo (10 recentes), direção RTL (mangá) por livro e navegação pelos botões de volume
+• Reabertura instantânea via cache e suporte a "Abrir com…" (CBZ, CBR, PDF, EPUB)

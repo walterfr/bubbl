@@ -1,0 +1,32 @@
+# Receita F-Droid (para gitlab.com/fdroid/fdroiddata -> metadata/com.bubbl.reader.yml)
+Categories:
+  - Reading
+  - Multimedia
+License: MIT
+AuthorName: Walter Rebouças
+AuthorEmail: walterfr@gmail.com
+WebSite: https://github.com/walterfr/bubbl
+SourceCode: https://github.com/walterfr/bubbl
+IssueTracker: https://github.com/walterfr/bubbl/issues
+Changelog: https://github.com/walterfr/bubbl/blob/main/CHANGELOG.md
+Donate: https://ko-fi.com/walterfr
+Liberapay: ''
+GitHub: https://github.com/sponsors/walterfr
+
+AutoName: Bubbl.
+
+RepoType: git
+Repo: https://github.com/walterfr/bubbl.git
+
+Builds:
+  - versionName: 0.2.1
+    versionCode: 3
+    commit: v0.2.1
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 0.2.1
+CurrentVersionCode: 3

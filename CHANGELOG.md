@@ -5,7 +5,12 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.2.1] - 2026-11-28
+
 ### Adicionado
+- **Metadados Fastlane e preparação F-Droid**: descrições (`pt-BR` e `en-US`),
+  changelogs, ícone 512×512, screenshot, `dependenciesInfo` desativado no APK
+  de release e receita `com.bubbl.reader.yml`.
 - **Enquadramento do balão nas bordas da tela (`BalloonLayout`)**: balões
   próximos às bordas da página deslizam o necessário ao inflar 2x para nunca
   cortarem para fora da tela.

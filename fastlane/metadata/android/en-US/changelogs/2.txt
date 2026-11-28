@@ -1,0 +1,4 @@
+• Speech balloon silhouette zoom (2x on single tap) with automatic screen-edge clamping
+• Direct balloon-to-balloon tap switching and support for dark/inverted balloons
+• Continue reading list (10 recents), per-book RTL manga mode, and volume key page navigation
+• Instant cache reuse on reopen and "Open with…" support (CBZ, CBR, PDF, EPUB)

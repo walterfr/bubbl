@@ -1,0 +1,6 @@
+• Enquadramento automático nas bordas da tela ao ampliar balões 2x
+• Troca direta entre balões com o overlay aberto e suporte a balões escuros/invertidos
+• Preenchimento de buracos internos na silhueta do balão e detecção de contornos internos aos quadros
+• Navegação de página pelos botões físicos de volume
+• Reabertura instantânea do último livro via cache e renderização rápida de PDF
+• Metadados Fastlane e build reproduzível para F-Droid / IzzyOnDroid

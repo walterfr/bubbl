@@ -1,0 +1,1 @@
+• Restored CBR / RAR support (including RAR5), plus CB7 (7z) and CBT (TAR) via libarchive (100% FOSS, Apache-2.0 / BSD-2-Clause)

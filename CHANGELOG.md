@@ -5,6 +5,13 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.2.4] - 2026-12-25
+
+### Adicionado
+- **CBR/RAR (RAR4 e RAR5), CB7 (7z) e CBT (TAR)** via `libarchive`
+  (`me.zhanghai.android.libarchive:library:1.1.6`, Apache-2.0 / BSD-2-Clause,
+  100% FOSS — sem código non-free do UnRAR/`junrar`).
+
 ## [0.2.3] - 2026-12-25
 
 ### Adicionado

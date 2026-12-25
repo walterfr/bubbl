@@ -10,9 +10,12 @@ import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.libarchive.ArchiveEntry
 
 /** Progresso da carga: (páginas prontas, total ou nulo se desconhecido). */
 typealias LoadProgress = (done: Int, total: Int?) -> Unit
@@ -75,6 +78,7 @@ object PageLoader {
         val files = when {
             ext in IMAGE_EXT -> listOf(copyToFile(ctx, uri, File(work, "0.$ext"))).also { onProgress(1, 1) }
             ext == "cbz" || ext == "zip" || ext == "epub" -> fromZip(ctx, uri, work, onProgress)
+            ext in setOf("cbr", "rar", "cb7", "7z", "cbt", "tar") -> fromArchive(ctx, uri, work, onProgress)
             ext == "pdf" -> fromPdf(ctx, uri, work, onProgress)
             else -> throw UnsupportedFormat("Formato não suportado: .$ext")
         }
@@ -148,6 +152,55 @@ object PageLoader {
         return out.sortedWith(compareBy(naturalOrder) { it.first }).map { it.second }
     }
 
+    /** CBR/RAR (RAR4/RAR5), CB7/7z e CBT/TAR via libarchive (100% FOSS). */
+    private suspend fun fromArchive(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
+        val tmp = copyToFile(ctx, uri, File(work, "_in.arc"))
+        val out = mutableListOf<Pair<String, File>>()
+        try {
+            ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                val archive = Archive.readNew()
+                try {
+                    Archive.setCharset(archive, Charsets.UTF_8.name().toByteArray())
+                    Archive.readSupportFilterAll(archive)
+                    Archive.readSupportFormatAll(archive)
+                    Archive.readOpenFd(archive, pfd.fd, 16384L)
+                    val buf = ByteBuffer.allocateDirect(65536)
+                    var idx = 0
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val entry = Archive.readNextHeader(archive)
+                        if (entry == 0L) break
+                        if (ArchiveEntry.filetype(entry) != ArchiveEntry.AE_IFREG) continue
+                        val rawName = ArchiveEntry.pathnameUtf8(entry)
+                            ?: ArchiveEntry.pathname(entry)?.decodeToString()
+                            ?: continue
+                        val entryName = rawName.replace('\\', '/')
+                        if (entryName.substringAfterLast('.', "").lowercase() !in IMAGE_EXT) continue
+                        val f = File(work, "%05d_%s".format(idx++, entryName.substringAfterLast('/')))
+                        FileOutputStream(f).use { fos ->
+                            val ch = fos.channel
+                            while (true) {
+                                buf.clear()
+                                Archive.readData(archive, buf)
+                                if (buf.position() == 0) break
+                                buf.flip()
+                                while (buf.hasRemaining()) ch.write(buf)
+                            }
+                        }
+                        out.add(entryName to f)
+                        onProgress(out.size, null)
+                    }
+                } finally {
+                    Archive.readFree(archive)
+                }
+            }
+        } finally {
+            tmp.delete()
+        }
+        if (out.isEmpty()) throw UnsupportedFormat("Nenhuma imagem no arquivo")
+        return out.sortedWith(compareBy(naturalOrder) { it.first }).map { it.second }
+    }
+
     private suspend fun fromPdf(ctx: Context, uri: Uri, work: File, onProgress: LoadProgress): List<File> {
         val tmp = copyToFile(ctx, uri, File(work, "_in.pdf"))
         val pfd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -195,10 +248,14 @@ object PageLoader {
     /** Extensão pelo nome; sem extensão conhecida (comum no "Abrir com"), deduz pelo MIME. */
     private fun extensionOf(ctx: Context, uri: Uri, name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
-        if (ext in IMAGE_EXT || ext in setOf("cbz", "zip", "epub", "pdf")) return ext
+        if (ext in IMAGE_EXT || ext in setOf("cbz", "zip", "epub", "cbr", "rar", "cb7", "7z", "cbt", "tar", "pdf")) return ext
         val mime = ctx.contentResolver.getType(uri)?.lowercase() ?: return ext
         return when (mime) {
             "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
+            "application/vnd.comicbook-rar", "application/x-cbr",
+            "application/x-rar-compressed", "application/vnd.rar" -> "cbr"
+            "application/x-cb7", "application/x-7z-compressed" -> "cb7"
+            "application/x-cbt", "application/x-tar" -> "cbt"
             "application/zip" -> "zip"
             "application/epub+zip" -> "epub"
             "application/pdf" -> "pdf"

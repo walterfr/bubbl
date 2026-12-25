@@ -1,0 +1,3 @@
+• Grade de células anti-vazamento fecha micro-frestas no contorno dos balões
+• Detecção de balões com retícula (screentone) via imagem integral
+• Redução em metades sucessivas preserva traços finos e filtro rejeita pontos isolados

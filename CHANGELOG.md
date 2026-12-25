@@ -5,6 +5,17 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.2.3] - 2026-12-25
+
+### Adicionado
+- **Grade de células anti-vazamento (`cellGridBounds`)**: fecha micro-frestas
+  de até 2px no contorno dos balões durante a detecção (adaptado do MihonWT).
+- **Detecção de balões com retícula (*screentone*)**: imagem integral
+  (`boxMeanLuminance` + `screentoneBalloonBounds` + `regionMaskFromLum`) suaviza
+  pontilhados P&B antes do flood-fill local.
+- **Redução em metades sucessivas (`shrunkTo`)** para preservar traços finos de
+  contorno e filtro `MIN_BALLOON_PX` para rejeitar pontos isolados/ruído.
+
 ## [0.2.2] - 2026-11-28
 
 ### Alterado

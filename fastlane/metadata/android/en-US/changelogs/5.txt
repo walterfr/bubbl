@@ -1,0 +1,3 @@
+• Leak-proof cell-grid flood fill seals thin outline gaps in speech balloons
+• Screentone/halftone balloon detection via integral-image luminance smoothing
+• Successive-halving downscale preserves thin outlines and filters out tiny specks

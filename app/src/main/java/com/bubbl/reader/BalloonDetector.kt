@@ -22,13 +22,15 @@ import org.opencv.imgproc.Imgproc
 /**
  * Detecta o balão sob o ponto tocado, em cascata:
  * 1. flood fill local (raio limitado em torno do toque);
- * 2. contornos via OpenCV (limiar adaptativo + morfologia);
- * 3. flood fill global.
+ * 2. grade de células anti-vazamento (fecha micro-frestas no contorno);
+ * 3. contornos via OpenCV (limiar adaptativo + morfologia);
+ * 4. retícula/screentone via imagem integral (média de luminância em janela);
+ * 5. flood fill global.
  * A silhueta (máscara) sai de um flood fill restrito ao bbox encontrado.
  *
- * ponytail: heurística p/ balão de interior uniforme com contorno fechado
- * (mangá P&B típico). Balão colorido/aberto/invertido pode falhar -> null,
- * e o toque único não faz nada. Upgrade: modelo ML de detecção de balão.
+ * ponytail: heurística p/ balão de interior uniforme ou retícula com contorno
+ * fechado (mangá P&B típico). Balão colorido/aberto pode falhar -> null, e o
+ * toque único não faz nada. Upgrade: modelo ML de detecção de balão.
  */
 object BalloonDetector {
 
@@ -36,6 +38,10 @@ object BalloonDetector {
     private const val TOL = 40               // tolerância de brilho no flood fill
     private const val MAX_FILL_FRAC = 0.35f  // acima disso, vazou = não é balão
     private const val MIN_FILL_RATIO = 0.40f // preenchido/bbox baixo = vazou p/ calha
+    private const val MIN_BALLOON_PX = 12    // rejeita pontos de retícula / ruído minúsculo
+    private const val CELL_SIZE = 3          // lado da célula (px) p/ fechar micro-frestas
+    private const val TONE_RADIUS = 3        // raio da janela (7x7) p/ média de retícula
+    private const val TONE_TOL = 28          // tolerância de brilho no mapa suavizado
     private const val LOCAL_SEARCH_MAX_RATIO = 0.45f // área local máxima para um balão válido
     private const val LOCAL_SEARCH_RADIUS_FACTOR = 0.5f // raio local em torno do toque
 
@@ -67,12 +73,20 @@ object BalloonDetector {
             var sy = (srcY / srcH * h).toInt().coerceIn(0, h - 1)
             adjustSeed(px, w, h, sx, sy)?.let { sx = it % w; sy = it / w }
 
+            var usedMeanLum: IntArray? = null
             val box = localBalloonBounds(px, w, h, sx, sy, TOL, MAX_FILL_FRAC, MIN_FILL_RATIO)
+                ?: cellGridBounds(px, w, h, sx, sy, CELL_SIZE, TOL, MAX_FILL_FRAC, MIN_FILL_RATIO)
                 ?: contourBounds(small, sx, sy)
+                ?: run {
+                    val mean = boxMeanLuminance(px, w, h, TONE_RADIUS)
+                    screentoneBalloonBoundsFromLum(mean, w, h, sx, sy, TONE_TOL, MAX_FILL_FRAC, MIN_FILL_RATIO)
+                        ?.also { usedMeanLum = mean }
+                }
                 ?: floodFillBounds(px, w, h, sx, sy, TOL, MAX_FILL_FRAC, MIN_FILL_RATIO)
                 ?: return null
             // silhueta do balão dentro do bbox, qualquer que seja o detector que achou
-            val seen = regionMask(px, w, h, sx, sy, TOL, box)
+            val seen = usedMeanLum?.let { regionMaskFromLum(it, w, h, sx, sy, TONE_TOL, box) }
+                ?: regionMask(px, w, h, sx, sy, TOL, box)
 
             // expande o bbox p/ dar espaço ao contorno (dilatação)
             val ex0 = (box.left - DILATE).coerceAtLeast(0)
@@ -293,9 +307,284 @@ object BalloonDetector {
         if (touchesAll) return null
 
         val bw = maxX - minX + 1; val bh = maxY - minY + 1
+        if (bw < MIN_BALLOON_PX || bh < MIN_BALLOON_PX) return null
         if (count < minFillRatio * bw * bh) return null
         if ((bw * bh).toFloat() > w * h * LOCAL_SEARCH_MAX_RATIO) return null
         return Bounds(minX, minY, maxX + 1, maxY + 1)
+    }
+
+    /**
+     * Flood fill em grade de células: uma célula só é considerada interior quando
+     * todos os seus pixels combinam com o brilho do toque. Fecha micro-frestas de
+     * até `cellSize - 1` px no contorno (técnica adaptada do MihonWT).
+     */
+    internal fun cellGridBounds(
+        px: IntArray, w: Int, h: Int, sx: Int, sy: Int,
+        cellSize: Int = CELL_SIZE, tol: Int = TOL,
+        maxFrac: Float = MAX_FILL_FRAC, minFillRatio: Float = MIN_FILL_RATIO
+    ): Bounds? {
+        if (sx !in 0 until w || sy !in 0 until h) return null
+        if (w <= 0 || h <= 0 || cellSize < 2) return null
+
+        val cols = (w + cellSize - 1) / cellSize
+        val rows = (h + cellSize - 1) / cellSize
+        if (cols < 3 || rows < 3) return null
+
+        val base = lum(px[sy * w + sx])
+        val gridN = cols * rows
+        val matching = BooleanArray(gridN)
+        for (cy in 0 until rows) {
+            val py0 = cy * cellSize
+            val py1 = minOf(h, py0 + cellSize)
+            for (cx in 0 until cols) {
+                val px0 = cx * cellSize
+                val px1 = minOf(w, px0 + cellSize)
+                var ok = true
+                var y = py0
+                while (y < py1 && ok) {
+                    var x = px0
+                    val rowOff = y * w
+                    while (x < px1) {
+                        if (kotlin.math.abs(lum(px[rowOff + x]) - base) > tol) {
+                            ok = false
+                            break
+                        }
+                        x++
+                    }
+                    y++
+                }
+                matching[cy * cols + cx] = ok
+            }
+        }
+
+        var seedCx = sx / cellSize
+        var seedCy = sy / cellSize
+        if (!matching[seedCy * cols + seedCx]) {
+            var bestDist = Int.MAX_VALUE
+            var found = false
+            for (dcy in -2..2) for (dcx in -2..2) {
+                val ncx = seedCx + dcx
+                val ncy = seedCy + dcy
+                if (ncx !in 0 until cols || ncy !in 0 until rows) continue
+                if (!matching[ncy * cols + ncx]) continue
+                val d2 = dcx * dcx + dcy * dcy
+                if (d2 < bestDist) {
+                    bestDist = d2
+                    seedCx = ncx
+                    seedCy = ncy
+                    found = true
+                }
+            }
+            if (!found) return null
+        }
+
+        val maxRadiusCells = (maxOf(
+            32,
+            (minOf(w, h) * LOCAL_SEARCH_RADIUS_FACTOR).toInt()
+        ).coerceAtMost(minOf(w, h)) / cellSize).coerceAtLeast(8)
+        val maxRadiusSq = maxRadiusCells * maxRadiusCells
+        val limit = (gridN * maxFrac).toInt()
+
+        val seen = BooleanArray(gridN)
+        val stack = IntArray(gridN)
+        var sp = 0
+        val startIdx = seedCy * cols + seedCx
+        stack[sp++] = startIdx
+        seen[startIdx] = true
+
+        var minCx = seedCx; var maxCx = seedCx; var minCy = seedCy; var maxCy = seedCy
+        var count = 0
+
+        fun tryPushCell(idx: Int, cx: Int, cy: Int) {
+            if (seen[idx] || !matching[idx]) return
+            val dx = cx - seedCx; val dy = cy - seedCy
+            if (dx * dx + dy * dy > maxRadiusSq) return
+            seen[idx] = true
+            stack[sp++] = idx
+        }
+
+        while (sp > 0) {
+            val idx = stack[--sp]
+            val cx = idx % cols; val cy = idx / cols
+            if (minCx > cx) minCx = cx
+            if (maxCx < cx) maxCx = cx
+            if (minCy > cy) minCy = cy
+            if (maxCy < cy) maxCy = cy
+            count++
+            if (count > limit) return null
+
+            if (cx > 0)        tryPushCell(idx - 1, cx - 1, cy)
+            if (cx < cols - 1) tryPushCell(idx + 1, cx + 1, cy)
+            if (cy > 0)        tryPushCell(idx - cols, cx, cy - 1)
+            if (cy < rows - 1) tryPushCell(idx + cols, cx, cy + 1)
+        }
+
+        if (count == 0) return null
+        val touchesAll = minCx == 0 && minCy == 0 && maxCx == cols - 1 && maxCy == rows - 1
+        if (touchesAll) return null
+
+        val bwCells = maxCx - minCx + 1; val bhCells = maxCy - minCy + 1
+        if (count < minFillRatio * bwCells * bhCells) return null
+        if ((bwCells * bhCells).toFloat() > gridN * LOCAL_SEARCH_MAX_RATIO) return null
+
+        val left = minCx * cellSize
+        val top = minCy * cellSize
+        val right = ((maxCx + 1) * cellSize).coerceAtMost(w)
+        val bottom = ((maxCy + 1) * cellSize).coerceAtMost(h)
+        if (right - left < MIN_BALLOON_PX || bottom - top < MIN_BALLOON_PX) return null
+        return Bounds(left, top, right, bottom)
+    }
+
+    /**
+     * Mapa de luminância média em janela `(2*radius+1)x(2*radius+1)` via imagem integral
+     * (O(1) por pixel). Suaviza pontilhados de retícula/screentone em tons uniformes.
+     */
+    internal fun boxMeanLuminance(
+        px: IntArray, w: Int, h: Int, radius: Int = TONE_RADIUS
+    ): IntArray {
+        if (w <= 0 || h <= 0) return IntArray(0)
+        val stride = w + 1
+        val sums = LongArray(stride * (h + 1))
+        for (y in 0 until h) {
+            var rowSum = 0L
+            val rowOff = y * w
+            val prevSumRow = y * stride
+            val curSumRow = (y + 1) * stride
+            for (x in 0 until w) {
+                rowSum += lum(px[rowOff + x])
+                sums[curSumRow + x + 1] = sums[prevSumRow + x + 1] + rowSum
+            }
+        }
+        val out = IntArray(w * h)
+        for (y in 0 until h) {
+            val y0 = (y - radius).coerceAtLeast(0)
+            val y1 = (y + radius + 1).coerceAtMost(h)
+            val rowOff = y * w
+            val s0 = y0 * stride
+            val s1 = y1 * stride
+            val dy = y1 - y0
+            for (x in 0 until w) {
+                val x0 = (x - radius).coerceAtLeast(0)
+                val x1 = (x + radius + 1).coerceAtMost(w)
+                val total = sums[s1 + x1] - sums[s0 + x1] - sums[s1 + x0] + sums[s0 + x0]
+                out[rowOff + x] = (total / ((x1 - x0) * dy)).toInt()
+            }
+        }
+        return out
+    }
+
+    /** Atalho testável que suaviza retículas via imagem integral e executa o flood fill local. */
+    internal fun screentoneBalloonBounds(
+        px: IntArray, w: Int, h: Int, sx: Int, sy: Int,
+        radius: Int = TONE_RADIUS, tol: Int = TONE_TOL,
+        maxFrac: Float = MAX_FILL_FRAC, minFillRatio: Float = MIN_FILL_RATIO
+    ): Bounds? {
+        if (sx !in 0 until w || sy !in 0 until h) return null
+        if (w <= 0 || h <= 0) return null
+        val mean = boxMeanLuminance(px, w, h, radius)
+        return screentoneBalloonBoundsFromLum(mean, w, h, sx, sy, tol, maxFrac, minFillRatio)
+    }
+
+    /** Busca local de balão sobre o mapa de luminância média já calculado. */
+    internal fun screentoneBalloonBoundsFromLum(
+        meanLum: IntArray, w: Int, h: Int, sx: Int, sy: Int,
+        tol: Int = TONE_TOL, maxFrac: Float = MAX_FILL_FRAC, minFillRatio: Float = MIN_FILL_RATIO
+    ): Bounds? {
+        if (sx !in 0 until w || sy !in 0 until h) return null
+        if (w <= 0 || h <= 0 || meanLum.size < w * h) return null
+
+        val base = meanLum[sy * w + sx]
+        val n = w * h
+        val maxRadius = maxOf(
+            32,
+            (minOf(w, h) * LOCAL_SEARCH_RADIUS_FACTOR).toInt()
+        ).coerceAtMost(minOf(w, h))
+        val maxRadiusSq = maxRadius * maxRadius
+        val seen = BooleanArray(n)
+        val stack = IntArray(n)
+        var sp = 0
+        stack[sp++] = sy * w + sx
+        seen[sy * w + sx] = true
+
+        var minX = sx; var maxX = sx; var minY = sy; var maxY = sy
+        var count = 0
+        val limit = (n * maxFrac).toInt()
+
+        fun tryPushLum(idx: Int, x: Int, y: Int) {
+            if (seen[idx]) return
+            val dx = x - sx; val dy = y - sy
+            if (dx * dx + dy * dy > maxRadiusSq) return
+            if (kotlin.math.abs(meanLum[idx] - base) > tol) return
+            seen[idx] = true
+            stack[sp++] = idx
+        }
+
+        while (sp > 0) {
+            val idx = stack[--sp]
+            val x = idx % w; val y = idx / w
+            if (minX > x) minX = x
+            if (maxX < x) maxX = x
+            if (minY > y) minY = y
+            if (maxY < y) maxY = y
+            count++
+            if (count > limit) return null
+
+            if (x > 0)     tryPushLum(idx - 1, x - 1, y)
+            if (x < w - 1) tryPushLum(idx + 1, x + 1, y)
+            if (y > 0)     tryPushLum(idx - w, x, y - 1)
+            if (y < h - 1) tryPushLum(idx + w, x, y + 1)
+        }
+
+        if (count == 0) return null
+        val touchesAll = minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1
+        if (touchesAll) return null
+
+        val bw = maxX - minX + 1; val bh = maxY - minY + 1
+        if (bw < MIN_BALLOON_PX || bh < MIN_BALLOON_PX) return null
+        if (count < minFillRatio * bw * bh) return null
+        if ((bw * bh).toFloat() > n * LOCAL_SEARCH_MAX_RATIO) return null
+        return Bounds(minX, minY, maxX + 1, maxY + 1)
+    }
+
+    /** Silhueta do balão sobre mapa de luminância suavizada (retícula/screentone). */
+    internal fun regionMaskFromLum(
+        meanLum: IntArray, w: Int, h: Int, sx: Int, sy: Int, tol: Int, box: Bounds
+    ): BooleanArray {
+        val seen = BooleanArray(w * h)
+        val x0 = box.left.coerceIn(0, w); val x1 = box.right.coerceIn(0, w)
+        val y0 = box.top.coerceIn(0, h); val y1 = box.bottom.coerceIn(0, h)
+        var count = 0
+        if (sx in x0 until x1 && sy in y0 until y1 && meanLum.size >= w * h) {
+            val base = meanLum[sy * w + sx]
+            val stack = IntArray(w * h)
+            var sp = 0
+            stack[sp++] = sy * w + sx
+            seen[sy * w + sx] = true
+
+            fun tryPushMask(idx: Int) {
+                if (seen[idx]) return
+                if (kotlin.math.abs(meanLum[idx] - base) > tol) return
+                seen[idx] = true
+                stack[sp++] = idx
+            }
+
+            while (sp > 0) {
+                val idx = stack[--sp]
+                count++
+                val x = idx % w; val y = idx / w
+                if (x > x0)     tryPushMask(idx - 1)
+                if (x < x1 - 1) tryPushMask(idx + 1)
+                if (y > y0)     tryPushMask(idx - w)
+                if (y < y1 - 1) tryPushMask(idx + w)
+            }
+        }
+        val area = (x1 - x0) * (y1 - y0)
+        if (count < MASK_MIN_FILL * area) {
+            for (y in y0 until y1) for (x in x0 until x1) seen[y * w + x] = true
+        } else {
+            fillInteriorHoles(seen, w, h, box)
+        }
+        return seen
     }
 
     internal fun pointInsidePolygon(
@@ -466,6 +755,7 @@ object BalloonDetector {
         val touchesAll = minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1
         if (touchesAll) return null
         val bw = maxX - minX + 1; val bh = maxY - minY + 1
+        if (bw < MIN_BALLOON_PX || bh < MIN_BALLOON_PX) return null
         // região esparsa dentro do bbox = vazou por calhas/frestas, não é balão
         if (count < minFillRatio * bw * bh) return null
         return Bounds(minX, minY, maxX + 1, maxY + 1)
@@ -528,12 +818,34 @@ object BalloonDetector {
     private fun decodeScaled(resolver: ContentResolver, uri: Uri): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val opts = BitmapFactory.Options().apply {
-            inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, WORK_MAX)
+            inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, WORK_MAX * 2)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        val decoded = resolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return null
+        val maxDim = maxOf(decoded.width, decoded.height)
+        if (maxDim <= WORK_MAX) return decoded
+        val scale = WORK_MAX.toFloat() / maxDim
+        val targetW = (decoded.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (decoded.height * scale).toInt().coerceAtLeast(1)
+        return shrunkTo(decoded, targetW, targetH)
+    }
+
+    /** Reduz em metades sucessivas para preservar traços finos de contorno. */
+    private fun shrunkTo(src: Bitmap, width: Int, height: Int): Bitmap {
+        var cur = src
+        while (cur.width / 2 >= width && cur.height / 2 >= height) {
+            val half = Bitmap.createScaledBitmap(cur, cur.width / 2, cur.height / 2, true)
+            cur.recycle()
+            cur = half
+        }
+        if (cur.width == width && cur.height == height) return cur
+        val scaled = Bitmap.createScaledBitmap(cur, width, height, true)
+        if (cur !== scaled) cur.recycle()
+        return scaled
     }
 
     private fun sampleFor(w: Int, h: Int, target: Int): Int {

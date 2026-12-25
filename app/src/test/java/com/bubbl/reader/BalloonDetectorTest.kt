@@ -167,4 +167,88 @@ class BalloonDetectorTest {
         val sx = seed!! % w; val sy = seed / w
         assertEquals(darkInterior, px[sy * w + sx])
     }
+
+    /** Grade de células deve vedar fresta fina (2px) no contorno que faria o flood fill por pixel vazar. */
+    @Test fun cellGridBoundsSealsThinGapInOutline() {
+        val w = 100; val h = 100
+        val px = IntArray(w * h) { WHITE }
+        // Contorno preto de 2px em torno de x=[25..65], y=[25..65]
+        for (x in 25..65) {
+            px[25 * w + x] = BLACK; px[26 * w + x] = BLACK
+            px[64 * w + x] = BLACK; px[65 * w + x] = BLACK
+        }
+        for (y in 25..65) {
+            px[y * w + 25] = BLACK; px[y * w + 26] = BLACK
+            px[y * w + 64] = BLACK; px[y * w + 65] = BLACK
+        }
+        // Abre fresta de 2px no topo (x=44..45)
+        for (y in 25..26) for (x in 44..45) px[y * w + x] = WHITE
+
+        // Pixel a pixel vaza pela fresta para a página inteira
+        assertNull(BalloonDetector.localBalloonBounds(px, w, h, 45, 45, 40, 0.35f, 0.4f))
+
+        // Grade 3x3 veda a fresta de 2px e encontra o balão
+        val box = BalloonDetector.cellGridBounds(px, w, h, 45, 45, cellSize = 3, tol = 40, maxFrac = 0.35f, minFillRatio = 0.4f)
+        assertNotNull(box)
+        assertTrue(box!!.left in 24..30)
+        assertTrue(box.top in 24..30)
+        assertTrue(box.right in 60..66)
+        assertTrue(box.bottom in 60..66)
+    }
+
+    /** Fundo uniforme deve ser rejeitado pela grade de células. */
+    @Test fun cellGridBoundsRejectsUniformBackground() {
+        val w = 80; val h = 80
+        val px = IntArray(w * h) { WHITE }
+        assertNull(BalloonDetector.cellGridBounds(px, w, h, 40, 40))
+    }
+
+    /** Imagem integral deve suavizar um padrão xadrez (retícula) para luminância média ~127-128. */
+    @Test fun boxMeanLuminanceAveragesCheckerboard() {
+        val w = 40; val h = 40
+        val px = IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            if ((x + y) % 2 == 0) WHITE else BLACK
+        }
+        val mean = BalloonDetector.boxMeanLuminance(px, w, h, radius = 3)
+        val center = mean[20 * w + 20]
+        assertTrue("Esperava média próxima de 127..128, recebeu $center", center in 120..135)
+    }
+
+    /** Balão preenchido com retícula xadrez falha no flood fill pixel a pixel, mas é detectado via imagem integral. */
+    @Test fun screentoneBalloonBoundsFindsHalftoneBalloon() {
+        val w = 100; val h = 100
+        val px = IntArray(w * h) { WHITE }
+        // Interior xadrez em x=[25..74], y=[25..74] com contorno preto de 2px
+        for (y in 25..74) for (x in 25..74) {
+            val isBorder = x <= 26 || x >= 73 || y <= 26 || y >= 73
+            px[y * w + x] = when {
+                isBorder -> BLACK
+                (x + y) % 2 == 0 -> WHITE
+                else -> BLACK
+            }
+        }
+
+        // Ponto isolado da retícula tem tamanho < MIN_BALLOON_PX -> flood fill local rejeita
+        assertNull(BalloonDetector.localBalloonBounds(px, w, h, 50, 50, 40, 0.35f, 0.4f))
+
+        val mean = BalloonDetector.boxMeanLuminance(px, w, h, radius = 3)
+        val box = BalloonDetector.screentoneBalloonBoundsFromLum(mean, w, h, 50, 50, 28, 0.35f, 0.4f)
+        assertNotNull(box)
+        assertTrue(box!!.left in 22..32)
+        assertTrue(box.top in 22..32)
+        assertTrue(box.right in 68..78)
+        assertTrue(box.bottom in 68..78)
+
+        val mask = BalloonDetector.regionMaskFromLum(mean, w, h, 50, 50, 28, box)
+        assertTrue(mask[50 * w + 50])
+        assertFalse(mask[10 * w + 10])
+    }
+
+    /** Fundo uniforme deve ser rejeitado pelo detector de retícula. */
+    @Test fun screentoneBalloonBoundsRejectsUniformBackground() {
+        val w = 80; val h = 80
+        val px = IntArray(w * h) { WHITE }
+        assertNull(BalloonDetector.screentoneBalloonBounds(px, w, h, 40, 40))
+    }
 }

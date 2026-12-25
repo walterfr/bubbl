@@ -90,22 +90,31 @@ Toque numa página em `ReaderActivity`:
 
 1. `viewToSourceCoord` converte o toque em coordenada da imagem.
 2. [`BalloonDetector`](../app/src/main/java/com/bubbl/reader/BalloonDetector.kt)
-   ajusta a semente se o toque caiu sobre texto escuro em balão claro/retícula
-   ou texto claro em balão escuro/invertido (`adjustSeed`), e acha o bounding box
-   do balão em cascata, parando no primeiro que acertar:
+   reduz a página em metades sucessivas (`shrunkTo`, preservando contornos
+   finos), ajusta a semente se o toque caiu sobre texto escuro em balão
+   claro/retícula ou texto claro em balão escuro/invertido (`adjustSeed`), e acha
+   o bounding box do balão em cascata, parando no primeiro que acertar:
    1. **flood-fill local** — cresce a região de brilho parecido num raio em
-      torno do toque; rejeita se vazar (fração/área de preenchimento);
-   2. **contornos OpenCV** — limiar adaptativo + fechamento morfológico +
+      torno do toque; rejeita ruídos minúsculos e se vazar (fração/área de
+      preenchimento);
+   2. **grade de células anti-vazamento (`cellGridBounds`)** — cada célula só
+      entra se todos os seus pixels combinarem com o brilho do toque, vedando
+      micro-frestas de até `cellSize - 1` px no contorno (adaptado do MihonWT);
+   3. **contornos OpenCV** — limiar adaptativo + fechamento morfológico +
       `findContours(RETR_LIST)` (inclui contornos internos aos quadros),
       considera apenas contornos que contêm o ponto tocado e prioriza contornos
       cheios, próximos e justos. Se a lib nativa não carregar, este passo é
       pulado;
-   3. **flood-fill global** — sem limite de raio.
+   4. **retícula/screentone (`screentoneBalloonBounds`)** — imagem integral
+      (`boxMeanLuminance`, O(1) por pixel) suaviza pontilhados de retícula em
+      cinza uniforme antes do flood-fill local;
+   5. **flood-fill global** — sem limite de raio.
 
    A silhueta sai de um flood-fill **restrito ao bbox** encontrado
-   (`regionMask`), preenchendo buracos internos (`fillInteriorHoles`, para que
-   letras grossas/kanji não fiquem vazados); se ficar esparsa, usa o bbox
-   inteiro — a máscara nunca sai vazia.
+   (`regionMask` ou `regionMaskFromLum` no caso de retícula), preenchendo
+   buracos internos (`fillInteriorHoles`, para que letras grossas/kanji não
+   fiquem vazados); se ficar esparsa, usa o bbox inteiro — a máscara nunca sai
+   vazia.
 3. Achou o balão: recorta nítido com `BitmapRegionDecoder` e **mascara no formato
    da silhueta** (máscara alpha da região dilatada, via `PorterDuff.DST_IN`),
    posiciona o recorte **sobre onde o balão está** (`sourceToViewCoord`) e

@@ -28,7 +28,7 @@ O repositório já está configurado com os requisitos do **F-Droid** e do **Izz
 ### Via Merge Request direto no `fdroiddata`
 1. Faça fork de <https://gitlab.com/fdroid/fdroiddata>.
 2. Copie [`docs/fdroid/com.bubbl.reader.yml`](com.bubbl.reader.yml) para `metadata/com.bubbl.reader.yml` (atualizando o campo `commit:` para a tag mais recente, ex.: `v0.2.1`).
-3. Nota sobre o **OpenCV**: o `org.opencv:opencv:4.10.0` do Maven Central distribui `libopencv_java4.so` pré-compilada dentro do `.aar`. A política do F-Droid oficial exige compilar bibliotecas C/C++ a partir do código-fonte ou removê-las no `prebuild`:
+3. Nota sobre o **OpenCV**: o `org.opencv:opencv:4.14.0` do Maven Central distribui `libopencv_java4.so` pré-compilada dentro do `.aar`. A política do F-Droid oficial exige compilar bibliotecas C/C++ a partir do código-fonte ou removê-las no `prebuild`:
    - Como o `BalloonDetector` do Bubbl. trata o OpenCV como **opcional** (tem fallback automático em Kotlin puro com `localBalloonBounds` + `floodFillBounds` + `regionMask`), se os revisores do F-Droid pedirem a remoção do `.aar` pré-compilado do OpenCV na receita do F-Droid, basta adicionar uma linha no `Builds:` do `com.bubbl.reader.yml`:
      ```yaml
      prebuild: sed -i '/org.opencv:opencv/d' build.gradle.kts

@@ -5,6 +5,11 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Alterado
+- OpenCV 4.10.0 → 4.14.0: libs `arm64-v8a` alinhadas a páginas de 16 KB.
+- Build debug usa o id `com.bubbl.reader.debug` e instala ao lado do release.
+- Releases passam a ser enviadas ao itch.io pela CI (`itch.yml`).
+
 ## [0.3.0] - 2026-12-26
 
 ### Adicionado

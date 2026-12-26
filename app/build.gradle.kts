@@ -34,6 +34,10 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // instala ao lado do release (assinatura e dados separados)
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -78,7 +82,7 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.2.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("org.opencv:opencv:4.10.0")
+    implementation("org.opencv:opencv:4.14.0")
 
     // Pan/zoom + tiling de imagens grandes de mangá
     implementation("com.davemorrissey.labs:subsampling-scale-image-view-androidx:3.10.0")

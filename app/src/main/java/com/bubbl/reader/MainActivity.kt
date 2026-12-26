@@ -88,7 +88,28 @@ class MainActivity : AppCompatActivity() {
         findViewById<android.widget.ImageButton>(R.id.btnAbout).setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))
         }
-        if (savedInstanceState == null) handleViewIntent(intent)
+        if (savedInstanceState == null) {
+            if (intent.action == Intent.ACTION_MAIN && !splashShown) showSplash()
+            handleViewIntent(intent)
+        }
+    }
+
+    /** Arte de abertura, só na partida a frio pelo ícone; um toque dispensa. */
+    private fun showSplash() {
+        splashShown = true
+        val splash = ImageView(this).apply {
+            setImageResource(R.drawable.splash)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val dismiss = Runnable {
+            splash.animate().alpha(0f).setDuration(SPLASH_FADE_MS)
+                .withEndAction { (splash.parent as? ViewGroup)?.removeView(splash) }
+        }
+        splash.setOnClickListener { splash.removeCallbacks(dismiss); dismiss.run() }
+        addContentView(splash, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        splash.postDelayed(dismiss, SPLASH_MS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -256,6 +277,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+
+    private companion object {
+        const val SPLASH_MS = 1200L
+        const val SPLASH_FADE_MS = 250L
+        var splashShown = false // por processo: voltar à Home não repete a arte
+    }
 
     private class RecentAdapter(
         private val onClick: (BookEntry) -> Unit,

@@ -8,8 +8,10 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,6 +34,7 @@ typealias LoadProgress = (done: Int, total: Int?) -> Unit
 object PageLoader {
 
     private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+    private const val MAX_COMIC_INFO_BYTES = 512 * 1024
 
     class UnsupportedFormat(msg: String) : Exception(msg)
 
@@ -69,6 +72,7 @@ object PageLoader {
         val bookDir = File(ctx.cacheDir, "book")
 
         cachedPagesIn(bookDir, sourceKey)?.let { cached ->
+            readCachedTitle(bookDir)?.let { BookHolder.title = it }
             onProgress(cached.size, cached.size)
             return cached.map { Uri.fromFile(it) }
         }
@@ -83,6 +87,7 @@ object PageLoader {
             else -> throw UnsupportedFormat("Formato não suportado: .$ext")
         }
         writeCacheManifest(work, sourceKey, files)
+        writeCachedTitle(work, BookHolder.title)
         return files.map { Uri.fromFile(it) }
     }
 
@@ -107,6 +112,17 @@ object PageLoader {
                 for (f in files) append('\n').append(f.name)
             }
         )
+    }
+
+    internal fun readCachedTitle(dir: File): String? {
+        val f = File(dir, ".title")
+        if (!f.isFile) return null
+        return f.readText().trim().takeIf { it.isNotEmpty() }
+    }
+
+    internal fun writeCachedTitle(dir: File, title: String) {
+        val clean = title.trim()
+        if (clean.isNotEmpty()) File(dir, ".title").writeText(clean)
     }
 
     /** Pasta escolhida via ACTION_OPEN_DOCUMENT_TREE. */
@@ -137,11 +153,15 @@ object PageLoader {
                 while (e != null) {
                     currentCoroutineContext().ensureActive()
                     val entryName = e.name
-                    if (!e.isDirectory && entryName.substringAfterLast('.', "").lowercase() in IMAGE_EXT) {
-                        val f = File(work, "%05d_%s".format(idx++, entryName.substringAfterLast('/')))
-                        FileOutputStream(f).use { zip.copyTo(it) }
-                        out.add(entryName to f)
-                        onProgress(out.size, null) // stream: total desconhecido
+                    if (!e.isDirectory) {
+                        if (isComicInfo(entryName)) {
+                            applyComicInfo(readBoundedBytes(zip, MAX_COMIC_INFO_BYTES))
+                        } else if (entryName.substringAfterLast('.', "").lowercase() in IMAGE_EXT) {
+                            val f = File(work, "%05d_%s".format(idx++, entryName.substringAfterLast('/')))
+                            FileOutputStream(f).use { zip.copyTo(it) }
+                            out.add(entryName to f)
+                            onProgress(out.size, null) // stream: total desconhecido
+                        }
                     }
                     zip.closeEntry()
                     e = zip.nextEntry
@@ -175,6 +195,26 @@ object PageLoader {
                             ?: ArchiveEntry.pathname(entry)?.decodeToString()
                             ?: continue
                         val entryName = rawName.replace('\\', '/')
+                        if (isComicInfo(entryName)) {
+                            val bos = ByteArrayOutputStream()
+                            val chunk = ByteArray(4096)
+                            while (bos.size() < MAX_COMIC_INFO_BYTES) {
+                                buf.clear()
+                                Archive.readData(archive, buf)
+                                val n = buf.position()
+                                if (n == 0) break
+                                buf.flip()
+                                var rem = minOf(n, MAX_COMIC_INFO_BYTES - bos.size())
+                                while (rem > 0) {
+                                    val step = minOf(rem, chunk.size)
+                                    buf.get(chunk, 0, step)
+                                    bos.write(chunk, 0, step)
+                                    rem -= step
+                                }
+                            }
+                            applyComicInfo(bos.toByteArray())
+                            continue
+                        }
                         if (entryName.substringAfterLast('.', "").lowercase() !in IMAGE_EXT) continue
                         val f = File(work, "%05d_%s".format(idx++, entryName.substringAfterLast('/')))
                         FileOutputStream(f).use { fos ->
@@ -230,6 +270,26 @@ object PageLoader {
     }
 
     // ---- util ----
+
+    private fun isComicInfo(entryName: String): Boolean =
+        entryName.replace('\\', '/').substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true)
+
+    private fun applyComicInfo(bytes: ByteArray) {
+        ComicInfo.parse(bytes)?.displayTitle()?.let { BookHolder.title = it }
+    }
+
+    private fun readBoundedBytes(ins: InputStream, limit: Int): ByteArray {
+        val bos = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        while (total < limit) {
+            val n = ins.read(buf, 0, minOf(buf.size, limit - total))
+            if (n <= 0) break
+            bos.write(buf, 0, n)
+            total += n
+        }
+        return bos.toByteArray()
+    }
 
     private fun freshDir(ctx: Context): File {
         val d = File(ctx.cacheDir, "book")

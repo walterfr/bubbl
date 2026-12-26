@@ -1,20 +1,26 @@
 package com.bubbl.reader
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +35,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnOpenFile: Button
     private lateinit var btnOpenFolder: Button
     private lateinit var recentSection: View
-    private lateinit var recentList: LinearLayout
+    private lateinit var recentList: RecyclerView
+    private lateinit var recentAdapter: RecentAdapter
+    private val coverBitmaps = mutableMapOf<String, Bitmap?>()
+    private var coverJob: Job? = null
     private var loadJob: Job? = null
 
     private val pickFile = registerForActivityResult(
@@ -51,6 +60,18 @@ class MainActivity : AppCompatActivity() {
         btnOpenFolder = findViewById(R.id.btnOpenFolder)
         recentSection = findViewById(R.id.recentSection)
         recentList = findViewById(R.id.recentList)
+
+        val span = resources.getInteger(R.integer.recent_columns)
+        recentList.layoutManager = GridLayoutManager(this, span)
+        if (span > 1) {
+            val gap = (8 * resources.displayMetrics.density).toInt()
+            recentList.addItemDecoration(GridGapDecoration(span, gap))
+        }
+        recentAdapter = RecentAdapter(
+            onClick = { e -> if (loadJob?.isActive != true) load(Uri.parse(e.key), e.folder, e) },
+            onLongClick = { e -> removeRecent(e) }
+        )
+        recentList.adapter = recentAdapter
 
         btnOpenFile.setOnClickListener {
             // MIME amplo; muitos comics não têm MIME registrado, então */*
@@ -94,19 +115,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshRecents() {
         val items = ReadingStore.all(this)
-        recentList.removeAllViews()
         recentSection.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-        val inflater = LayoutInflater.from(this)
-        items.forEach { e ->
-            val v = inflater.inflate(R.layout.item_recent, recentList, false)
-            v.findViewById<ImageView>(R.id.recentIcon)
-                .setImageResource(if (e.folder) R.drawable.ic_folder else R.drawable.ic_file)
-            v.findViewById<TextView>(R.id.recentTitle).text = e.title
-            v.findViewById<TextView>(R.id.recentProgress).text =
-                getString(R.string.recent_progress, e.page + 1, e.total)
-            v.setOnClickListener { if (loadJob?.isActive != true) load(Uri.parse(e.key), e.folder, e) }
-            v.setOnLongClickListener { removeRecent(e); true }
-            recentList.addView(v)
+        recentAdapter.submit(items, coverBitmaps)
+        coverJob?.cancel()
+        if (items.isEmpty()) return
+        coverJob = lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                items.associate { e ->
+                    val f = CoverStore.fileFor(this@MainActivity, e.key)
+                    e.key to if (f.isFile) BitmapFactory.decodeFile(f.path) else null
+                }
+            }
+            coverBitmaps.clear()
+            coverBitmaps.putAll(loaded)
+            recentAdapter.submit(items, coverBitmaps)
         }
     }
 
@@ -126,6 +148,8 @@ class MainActivity : AppCompatActivity() {
                     // reaberto nesse meio-tempo? então a permissão ainda é usada
                     if (!undone && ReadingStore.get(this@MainActivity, e.key) == null) {
                         ReadingStore.releasePermission(this@MainActivity, e.key)
+                        CoverStore.deleteFor(this@MainActivity, e.key)
+                        coverBitmaps.remove(e.key)
                     }
                 }
             })
@@ -140,6 +164,8 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(R.string.remove) { _, _ ->
                 ReadingStore.remove(this, e.key)
                 ReadingStore.releasePermission(this, e.key)
+                CoverStore.deleteFor(this, e.key)
+                coverBitmaps.remove(e.key)
                 refreshRecents()
             }
             .setNegativeButton(R.string.close, null)
@@ -180,6 +206,9 @@ class MainActivity : AppCompatActivity() {
                     BookHolder.pages = pages
                     BookHolder.source = uri.toString()
                     ReadingStore.opened(this@MainActivity, uri.toString(), folder, BookHolder.title, pages.size)
+                    withContext(Dispatchers.IO) {
+                        CoverStore.saveIfMissing(this@MainActivity, uri.toString(), pages.first())
+                    }
                     startActivity(ReaderActivity.intent(this@MainActivity, uri, folder))
                 }
             } catch (e: CancellationException) {
@@ -207,4 +236,64 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+
+    private class RecentAdapter(
+        private val onClick: (BookEntry) -> Unit,
+        private val onLongClick: (BookEntry) -> Unit
+    ) : RecyclerView.Adapter<RecentAdapter.Holder>() {
+
+        private var items: List<BookEntry> = emptyList()
+        private var covers: Map<String, Bitmap?> = emptyMap()
+
+        fun submit(newItems: List<BookEntry>, newCovers: Map<String, Bitmap?>) {
+            items = newItems
+            covers = newCovers.toMap()
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val v = LayoutInflater.from(parent.context).inflate(R.layout.item_recent, parent, false)
+            return Holder(v)
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val e = items[position]
+            val ctx = holder.itemView.context
+            val cover = covers[e.key]
+            holder.icon.clipToOutline = true
+            if (cover != null) {
+                holder.icon.scaleType = ImageView.ScaleType.CENTER_CROP
+                holder.icon.setImageBitmap(cover)
+            } else {
+                holder.icon.scaleType = ImageView.ScaleType.CENTER
+                holder.icon.setImageResource(if (e.folder) R.drawable.ic_folder else R.drawable.ic_file)
+            }
+            holder.title.text = e.title
+            holder.progress.text = ctx.getString(R.string.recent_progress, e.page + 1, e.total)
+            val max = e.total.coerceAtLeast(1)
+            holder.progressBar.max = max
+            holder.progressBar.progress = if (e.total > 0) (e.page + 1).coerceIn(1, max) else 0
+            holder.itemView.setOnClickListener { onClick(e) }
+            holder.itemView.setOnLongClickListener { onLongClick(e); true }
+        }
+
+        class Holder(v: View) : RecyclerView.ViewHolder(v) {
+            val icon: ImageView = v.findViewById(R.id.recentIcon)
+            val title: TextView = v.findViewById(R.id.recentTitle)
+            val progress: TextView = v.findViewById(R.id.recentProgress)
+            val progressBar: LinearProgressIndicator = v.findViewById(R.id.recentProgressBar)
+        }
+    }
+
+    private class GridGapDecoration(private val span: Int, private val gap: Int) : RecyclerView.ItemDecoration() {
+        override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
+            val pos = parent.getChildAdapterPosition(view)
+            if (pos == RecyclerView.NO_POSITION) return
+            val col = pos % span
+            outRect.left = col * gap / span
+            outRect.right = gap - (col + 1) * gap / span
+        }
+    }
 }

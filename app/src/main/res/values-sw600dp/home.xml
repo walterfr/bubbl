@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <integer name="recent_columns">3</integer>
+    <dimen name="home_max_width">720dp</dimen>
+    <dimen name="recent_pad_h">12dp</dimen>
+</resources>

@@ -29,7 +29,13 @@ gravado pelo reader, lido pela Home ("Continuar lendo") e pelo reader.
 | [`BookHolder.kt`](../app/src/main/java/com/bubbl/reader/BookHolder.kt) | Singleton que passa as páginas (e o Uri de origem delas) entre Activities sem estourar o tamanho do Intent. |
 | [`ReadingStore.kt`](../app/src/main/java/com/bubbl/reader/ReadingStore.kt) | Persistência por livro (chave = Uri de origem): pasta, título, última página, total, direção e último acesso. SharedPreferences + JSON (`org.json`). |
 | [`Recents.kt`](../app/src/main/java/com/bubbl/reader/Recents.kt) | Lógica pura (testada em JVM): ordenar/deduplicar/limitar recentes a 10, mapear página ↔ slider em LTR/RTL e calcular o enquadramento (`BalloonLayout`) do balão ampliado dentro das bordas da tela. |
-| [`ReaderActivity.kt`](../app/src/main/java/com/bubbl/reader/ReaderActivity.kt) | ViewPager2 de páginas, modo imersivo, chrome (voltar/direção/slider), navegação por botões de volume, o gesto de zoom (com troca direta entre balões) e o salvamento da página. |
+| [`CoverStore.kt`](../app/src/main/java/com/bubbl/reader/CoverStore.kt) | Miniaturas JPEG das capas em `filesDir/covers/<sha1>.jpg`, com `inSampleSize` limitado em largura e altura. |
+| [`ComicInfo.kt`](../app/src/main/java/com/bubbl/reader/ComicInfo.kt) | Parser XML seguro de `ComicInfo.xml` (`Series`, `Number`, `Volume`, `Title`) para exibir o título real do quadrinho. |
+| [`ReaderPrefs.kt`](../app/src/main/java/com/bubbl/reader/ReaderPrefs.kt) | Preferências globais do leitor (`SharedPreferences "reader_prefs"`): brilho, dimmer, tela ligada, crop, página dupla, spread shift e webtoon. |
+| [`CropBorders.kt`](../app/src/main/java/com/bubbl/reader/CropBorders.kt) / [`CroppingRegionDecoder.kt`](../app/src/main/java/com/bubbl/reader/CroppingRegionDecoder.kt) | Detecção pura de margens brancas/pretas e decoder SSIV que aplica recorte mantendo o cache de offset para mapear toques em balões. |
+| [`Spreads.kt`](../app/src/main/java/com/bubbl/reader/Spreads.kt) | Agrupamento puro de páginas em spreads duplos (respeita páginas largas e deslocamento de capa) e mapeamento página ↔ spread. |
+| [`WebtoonAdapter.kt`](../app/src/main/java/com/bubbl/reader/WebtoonAdapter.kt) | Adapter vertical para modo webtoon com decodificação em `Dispatchers.IO`, limite de textura e mapeamento linear de toque. |
+| [`ReaderActivity.kt`](../app/src/main/java/com/bubbl/reader/ReaderActivity.kt) | Modos página única / dupla (paisagem) / webtoon, crop opcional, chrome auto-oculto com `BottomSheet` de ajustes, prévia no slider, brilho/dimmer, botões de volume e zoom no balão em todos os modos. |
 
 ## Pipeline de páginas
 

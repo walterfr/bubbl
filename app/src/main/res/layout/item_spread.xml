@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Dois slots lado a lado para exibição em páginas duplas (spread).
+  A ordem RTL (mangá) vem automaticamente do layoutDirection herdado do
+  ViewPager2/RecyclerView pai — quando layoutDirection="rtl", pageA fica à
+  direita e pageB à esquerda sem precisar inverter no adapter.
+  Para páginas simples ou largas, pageB recebe visibility="gone" e pageA
+  ocupa toda a largura via layout_weight="1".
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:orientation="horizontal">
+
+    <com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+        android:id="@+id/pageA"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="#000000" />
+
+    <com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+        android:id="@+id/pageB"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:background="#000000"
+        android:visibility="gone" />
+</LinearLayout>

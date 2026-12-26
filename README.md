@@ -31,8 +31,9 @@ Depois de instalado, o Bubbl. aparece no **"Abrir com…"** de gerenciadores de 
 
 - **Zoom no toque** ancorado no ponto (o balão), com animação suave.
 - **Tiling de imagens grandes** — páginas de mangá em alta resolução sem estourar memória.
-- **Leitura imersiva** — barras de sistema escondidas, chrome translúcido (voltar, direção, contador, slider de página).
-- **Continuar de onde parou** — cada livro guarda a última página; a Home lista até 10 recentes em "Continuar lendo".
+- **Leitura imersiva** — barras de sistema escondidas, chrome auto-ocultável com painel de ajustes (`BottomSheet`), prévia ao arrastar o slider, brilho independente, dimmer noturno e tela sempre ligada.
+- **Modos de exibição** — página única, página dupla automática em paisagem (com deslocamento de capa), corte automático de bordas e modo webtoon (rolagem vertical contínua).
+- **Continuar de onde parou** — cada livro guarda a última página; a Home lista até 10 recentes com capa e barra de progresso (grade de 3 colunas em tablets) e lê título de `ComicInfo.xml`.
 - **Direita→esquerda (mangá)** — alterna a direção de leitura por livro; o slider acompanha o sentido.
 - **Abertura com progresso** — "Abrindo… 12 / 80" e botão Cancelar.
 - **Sobrevive à morte do processo** — o leitor recarrega o livro sozinho ao voltar do segundo plano.
@@ -58,12 +59,14 @@ Tudo é convertido numa **lista única de páginas** (`Uri`), então o visualiza
 
 | Gesto / controle | Ação |
 |---|---|
-| **Toque** | Amplia o balão sob o dedo (no formato dele) |
+| **Toque** | Amplia o balão sob o dedo (no formato dele); sem balão, mostra/oculta o chrome |
 | **Toque duplo** | Zoom normal do documento |
 | **Pinça** | Zoom livre |
 | **Arrastar** | Pan (quando com zoom) |
-| **Deslizar horizontal** | Trocar de página |
-| **Slider inferior** | Pular para qualquer página (invertido em direita→esquerda) |
+| **Deslizar horizontal / vertical** | Trocar de página (ou rolar no modo webtoon) |
+| **Botões de volume** | Avançar/voltar página (ou spread em página dupla) |
+| **Slider inferior** | Pular para qualquer página com prévia em miniatura (invertido em direita→esquerda) |
+| **Botão de ajustes** (topo do leitor) | Direção, brilho, dimmer noturno, tela ligada, corte de bordas, página dupla e modo webtoon |
 | **Botão de direção** (topo do leitor) | Alterna esquerda→direita / direita→esquerda (mangá), salvo por livro |
 | **Toque em "Continuar lendo"** (Home) | Reabre o livro na última página |
 | **Toque longo em "Continuar lendo"** | Remove da lista (com Desfazer) |

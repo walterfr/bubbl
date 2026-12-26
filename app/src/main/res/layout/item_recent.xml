@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Item de "Continuar lendo": toque reabre, toque longo remove -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginTop="8dp"
     android:minHeight="56dp"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:paddingHorizontal="16dp"
+    android:paddingHorizontal="@dimen/recent_pad_h"
     android:paddingVertical="10dp"
     android:background="@drawable/bg_recent"
     android:foreground="?attr/selectableItemBackground"
@@ -16,8 +17,10 @@
 
     <ImageView
         android:id="@+id/recentIcon"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
+        android:layout_width="40dp"
+        android:layout_height="56dp"
+        android:background="@drawable/bg_cover"
+        android:scaleType="center"
         android:src="@drawable/ic_file"
         android:importantForAccessibility="no" />
 
@@ -25,17 +28,17 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:layout_marginStart="14dp"
+        android:layout_marginStart="12dp"
         android:orientation="vertical">
 
         <TextView
             android:id="@+id/recentTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:maxLines="1"
+            android:maxLines="2"
             android:ellipsize="end"
             android:textColor="@color/on_surface"
-            android:textSize="15sp" />
+            android:textSize="14sp" />
 
         <TextView
             android:id="@+id/recentProgress"
@@ -44,5 +47,16 @@
             android:layout_marginTop="2dp"
             android:textColor="@color/on_surface_muted"
             android:textSize="12sp" />
+
+        <com.google.android.material.progressindicator.LinearProgressIndicator
+            android:id="@+id/recentProgressBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:indeterminate="false"
+            app:trackThickness="4dp"
+            app:trackCornerRadius="2dp"
+            app:trackColor="@color/surface_variant"
+            app:indicatorColor="@color/violet" />
     </LinearLayout>
 </LinearLayout>

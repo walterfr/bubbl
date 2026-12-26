@@ -71,4 +71,15 @@ class NaturalOrderTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun cachedTitleRoundTrip() {
+        val dir = Files.createTempDirectory("bubbl_title_test").toFile()
+        try {
+            assertNull(PageLoader.readCachedTitle(dir))
+            PageLoader.writeCachedTitle(dir, "One Piece #1 — Romance Dawn")
+            assertEquals("One Piece #1 — Romance Dawn", PageLoader.readCachedTitle(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

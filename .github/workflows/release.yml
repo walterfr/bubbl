@@ -64,3 +64,11 @@ jobs:
         with:
           files: bubbl-${{ github.ref_name }}.apk
           generate_release_notes: true
+
+  itch:
+    needs: release
+    uses: ./.github/workflows/itch.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}

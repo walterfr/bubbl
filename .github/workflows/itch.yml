@@ -1,0 +1,47 @@
+name: Publish to itch.io
+
+# Envia o APK de uma GitHub Release para walterfr.itch.io/bubbl com o butler.
+# Chamado pelo release.yml nas tags v*. Para reenviar uma versão já lançada:
+#   gh workflow run itch.yml -f tag=v0.3.0
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      BUTLER_API_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (ex.: v0.3.0)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  itch:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Download release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "bubbl-$TAG.apk"
+
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then
+            echo "::error::Secret BUTLER_API_KEY ausente. Veja a seção Release do CONTRIBUTING.md."
+            exit 1
+          fi
+          curl -sSfL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler && chmod +x butler/butler
+          ./butler/butler push "bubbl-$TAG.apk" walterfr/bubbl:android --userversion "${TAG#v}"

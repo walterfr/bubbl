@@ -56,6 +56,7 @@ Configuração (uma vez só):
    | `BUBBL_KEYSTORE_PASSWORD` | senha do keystore |
    | `BUBBL_KEY_ALIAS` | alias da chave (ex.: `bubbl`) |
    | `BUBBL_KEY_PASSWORD` | senha da chave |
+   | `BUTLER_API_KEY` | chave de [itch.io/user/settings/api-keys](https://itch.io/user/settings/api-keys) (envio ao itch.io) |
 
 3. **Nunca commite o keystore** (`*.jks` e `*.keystore` estão no `.gitignore`).
 
@@ -69,6 +70,8 @@ git tag v0.2.0 && git push origin v0.2.0
 
 O workflow roda os testes, gera o APK assinado e publica uma GitHub Release
 com `bubbl-v0.2.0.apk`.
+Em seguida o [`itch.yml`](.github/workflows/itch.yml) envia o mesmo APK ao
+itch.io. Para reenviar uma versão: `gh workflow run itch.yml -f tag=v0.3.0`.
 
 Para assinar localmente, exporte as mesmas variáveis (`BUBBL_KEYSTORE_PATH`
 apontando para o `.jks`, `BUBBL_KEYSTORE_PASSWORD`, `BUBBL_KEY_ALIAS`,

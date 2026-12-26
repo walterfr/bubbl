@@ -1,0 +1,6 @@
+• Book covers and progress bars on Home (3-column grid on tablets) plus ComicInfo.xml titles
+• Auto-hiding chrome toggled by non-balloon taps and a Material 3 settings sheet
+• Floating page thumbnail preview while dragging the slider
+• Per-reader brightness, night dimmer, and keep-screen-on toggle
+• Automatic double-page spreads in landscape (with cover shift)
+• Auto border cropping and continuous vertical webtoon mode

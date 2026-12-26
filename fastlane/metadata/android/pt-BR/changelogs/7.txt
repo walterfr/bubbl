@@ -1,0 +1,6 @@
+• Capas e barra de progresso na Home (grade de 3 colunas em tablets) e título via ComicInfo.xml
+• Chrome auto-ocultável com toque fora de balões e painel de ajustes Material 3
+• Prévia flutuante ao arrastar o slider de página
+• Brilho independente, dimmer noturno e manter tela ligada
+• Página dupla automática em paisagem (com deslocamento de capa)
+• Corte automático de bordas e modo webtoon (rolagem vertical contínua)

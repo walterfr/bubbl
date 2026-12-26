@@ -20,8 +20,8 @@ android {
         applicationId = "com.bubbl.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.2.4"
+        versionCode = 7
+        versionName = "0.3.0"
     }
     signingConfigs {
         if (releaseKeystore != null) {

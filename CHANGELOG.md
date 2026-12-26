@@ -5,6 +5,8 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.3.0] - 2026-12-26
+
 ### Adicionado
 - **Capas e progresso na Home ("Continuar lendo")**: miniaturas JPEG da página
   0 (`CoverStore`), barra de progresso linear e grade de 3 colunas em tablets

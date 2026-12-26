@@ -3,8 +3,10 @@ package com.bubbl.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Point
 import android.graphics.PointF
 import android.graphics.Rect
 import android.net.Uri
@@ -29,10 +31,13 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.davemorrissey.labs.subscaleview.ImageSource
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import com.davemorrissey.labs.subscaleview.decoder.CompatDecoderFactory
+import com.davemorrissey.labs.subscaleview.decoder.SkiaImageRegionDecoder
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
@@ -43,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 class ReaderActivity : AppCompatActivity() {
 
@@ -57,9 +63,58 @@ class ReaderActivity : AppCompatActivity() {
             Intent(ctx, ReaderActivity::class.java)
                 .putExtra(EXTRA_SOURCE, source.toString())
                 .putExtra(EXTRA_FOLDER, folder)
+
+        @SuppressLint("ClickableViewAccessibility")
+        private fun configurePagedView(
+            view: SubsamplingScaleImageView,
+            onTap: (SubsamplingScaleImageView, Uri, Float, Float) -> Unit
+        ) {
+            view.setOnImageEventListener(object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
+                override fun onReady() {
+                    view.maxScale = view.minScale * 5f
+                    view.setDoubleTapZoomScale(view.minScale * 2.8f)
+                }
+            })
+
+            val detector = GestureDetector(
+                view.context,
+                object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                        if (!view.isReady) return false
+                        val p: PointF = view.viewToSourceCoord(e.x, e.y) ?: return false
+                        val uri = view.tag as? Uri ?: return false
+                        onTap(view, uri, p.x, p.y)
+                        return true
+                    }
+                }
+            )
+
+            view.setOnTouchListener { _, ev -> detector.onTouchEvent(ev); false }
+        }
+
+        private fun bindPagedView(
+            view: SubsamplingScaleImageView,
+            uri: Uri,
+            cropBorders: Boolean
+        ) {
+            view.recycle()
+            view.tag = uri
+            view.setRegionDecoderFactory(
+                CompatDecoderFactory(
+                    if (cropBorders) CroppingRegionDecoder::class.java
+                    else SkiaImageRegionDecoder::class.java
+                )
+            )
+            view.setImage(ImageSource.uri(uri))
+        }
     }
 
+    private enum class DisplayMode { SINGLE, DOUBLE, WEBTOON }
+
     private lateinit var pager: ViewPager2
+    private lateinit var webtoonList: RecyclerView
+    private var webtoonLayoutManager: LinearLayoutManager? = null
+    private var webtoonAdapter: WebtoonAdapter? = null
     private lateinit var chromeTop: View
     private lateinit var chromeBottom: View
     private lateinit var dimmerOverlay: View
@@ -73,6 +128,9 @@ class ReaderActivity : AppCompatActivity() {
     private lateinit var balloonImage: ImageView
     private var balloonBmp: Bitmap? = null
     private var activePageView: SubsamplingScaleImageView? = null
+    private var activeWebtoonView: ImageView? = null
+    private var activeWebtoonSrcW = 0
+    private var activeWebtoonSrcH = 0
     private var activePageUri: Uri? = null
     private var activeBalloonRect: Rect? = null
 
@@ -86,6 +144,15 @@ class ReaderActivity : AppCompatActivity() {
     private var key: String? = null
     private var pages: List<Uri> = emptyList()
     private var rtl = false
+    private var currentPage = 0
+    private var activeMode = DisplayMode.SINGLE
+    private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
+    private var pageIsWide: List<Boolean>? = null
+    private var spreads: List<IntArray> = emptyList()
+    private val fullSizeCache = ConcurrentHashMap<String, Point>()
+    private var modeJob: Job? = null
+    private var isBindingMode = false
+    private var isProgrammaticWebtoonScroll = false
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,7 +160,33 @@ class ReaderActivity : AppCompatActivity() {
         setContentView(R.layout.activity_reader)
         goImmersive()
 
+        lastOrientation = resources.configuration.orientation
         pager = findViewById(R.id.pager)
+        webtoonList = findViewById(R.id.webtoonList)
+        webtoonLayoutManager = LinearLayoutManager(this, RecyclerView.VERTICAL, false).also {
+            webtoonList.layoutManager = it
+        }
+        webtoonList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    isProgrammaticWebtoonScroll = false
+                    if (overlay.visibility == View.VISIBLE) hideBalloon()
+                    if (chromeVisible) scheduleAutoHide()
+                }
+            }
+
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (activeMode != DisplayMode.WEBTOON) return
+                if (dy == 0 || isDraggingSlider || isProgrammaticWebtoonScroll) return
+                val first = webtoonLayoutManager?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+                if (first != RecyclerView.NO_POSITION && first != currentPage) {
+                    currentPage = first
+                    updateChrome(first)
+                    savePage(first)
+                    if (chromeVisible) scheduleAutoHide()
+                }
+            }
+        })
         chromeTop = findViewById(R.id.chromeTop)
         chromeBottom = findViewById(R.id.chromeBottom)
         dimmerOverlay = findViewById(R.id.dimmerOverlay)
@@ -170,9 +263,12 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun setup(pages: List<Uri>) {
         this.pages = pages
+        pageIsWide = null
+        fullSizeCache.clear()
         val entry = key?.let { ReadingStore.get(this, it) }
         setTitleText(BookHolder.title.ifEmpty { entry?.title.orEmpty() })
         val start = Recents.clampPage(entry?.page ?: 0, pages.size)
+        currentPage = start
         rtl = entry?.rtl ?: false
         // direção antes do adapter: o ViewPager2 já nasce no sentido certo
         pager.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
@@ -182,8 +278,6 @@ class ReaderActivity : AppCompatActivity() {
             toggleDirection()
             if (chromeVisible) scheduleAutoHide()
         }
-
-        pager.adapter = PageAdapter(pages) { view, uri, sx, sy -> onTap(view, uri, sx, sy) }
 
         if (pages.size < 2) {
             slider.visibility = View.GONE
@@ -208,7 +302,7 @@ class ReaderActivity : AppCompatActivity() {
             slider.addOnChangeListener { _, value, fromUser ->
                 if (fromUser) {
                     val target = PageSlider.indexFor(value, pages.size, rtl)
-                    pager.setCurrentItem(target, false)
+                    goToPage(target, smooth = false, updateSlider = false)
                     if (isDraggingSlider) loadSliderPreview(target)
                 }
             }
@@ -216,17 +310,27 @@ class ReaderActivity : AppCompatActivity() {
 
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
+                if (isBindingMode || activeMode == DisplayMode.WEBTOON) return
                 if (overlay.visibility == View.VISIBLE) hideBalloon()
-                activePageView = null
-                activePageUri = null
-                activeBalloonRect = null
-                updateChrome(position)
-                savePage(position)
+                clearActiveBalloonTarget()
+
+                val page = when (activeMode) {
+                    DisplayMode.DOUBLE -> {
+                        // Mantém a página exata se o spread não mudou (ex.: rotação ou slider)
+                        if (position == Spreads.spreadIndexOf(currentPage, spreads)) currentPage
+                        else Spreads.firstPageOf(position, spreads)
+                    }
+                    DisplayMode.SINGLE -> position
+                    DisplayMode.WEBTOON -> return
+                }
+                currentPage = page
+                updateChrome(page)
+                savePage(page)
                 if (chromeVisible && !isDraggingSlider) scheduleAutoHide()
             }
         })
-        pager.setCurrentItem(start, false)
         updateChrome(start)
+        applyDisplayMode(start)
         scheduleAutoHide()
     }
 
@@ -239,10 +343,15 @@ class ReaderActivity : AppCompatActivity() {
     private fun toggleDirection() {
         rtl = !rtl
         key?.let { ReadingStore.setRtl(this, it, rtl) }
-        val current = pager.currentItem
+        val current = currentPageIndex()
+        val pagerPos = pager.currentItem
         pager.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-        // força o RecyclerView interno a refazer o layout no novo sentido, na mesma página
-        (pager.getChildAt(0) as? RecyclerView)?.scrollToPosition(current)
+        // força o RecyclerView interno a refazer o layout no novo sentido, na mesma página/spread
+        (pager.getChildAt(0) as? RecyclerView)?.let { rv ->
+            rv.layoutDirection = pager.layoutDirection
+            rv.scrollToPosition(pagerPos)
+            rv.requestLayout()
+        }
         updateChrome(current)
         updateDirectionButton()
         Toast.makeText(
@@ -259,7 +368,42 @@ class ReaderActivity : AppCompatActivity() {
             getString(if (rtl) R.string.direction_rtl else R.string.direction_ltr)
     }
 
-    private fun savePage(position: Int = pager.currentItem) {
+    private fun currentPageIndex(): Int = when (activeMode) {
+        DisplayMode.WEBTOON -> {
+            val pos = webtoonLayoutManager?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+            if (pos != RecyclerView.NO_POSITION) pos else currentPage
+        }
+        DisplayMode.DOUBLE, DisplayMode.SINGLE -> currentPage
+    }
+
+    private fun goToPage(target: Int, smooth: Boolean = false, updateSlider: Boolean = true) {
+        if (pages.isEmpty()) return
+        val page = Recents.clampPage(target, pages.size)
+        if (overlay.visibility == View.VISIBLE) hideBalloon()
+        currentPage = page
+        label.text = getString(R.string.page_counter, page + 1, pages.size)
+        if (updateSlider && pages.size >= 2) {
+            slider.value = PageSlider.valueFor(page, pages.size, rtl)
+        }
+        savePage(page)
+
+        when (activeMode) {
+            DisplayMode.WEBTOON -> {
+                isProgrammaticWebtoonScroll = true
+                webtoonLayoutManager?.scrollToPositionWithOffset(page, 0)
+                webtoonList.post { isProgrammaticWebtoonScroll = false }
+            }
+            DisplayMode.DOUBLE -> {
+                val spreadIdx = Spreads.spreadIndexOf(page, spreads)
+                if (pager.currentItem != spreadIdx) pager.setCurrentItem(spreadIdx, smooth)
+            }
+            DisplayMode.SINGLE -> {
+                if (pager.currentItem != page) pager.setCurrentItem(page, smooth)
+            }
+        }
+    }
+
+    private fun savePage(position: Int = currentPageIndex()) {
         val k = key ?: return
         if (pages.isEmpty()) return
         ReadingStore.savePage(this, k, position)
@@ -274,22 +418,39 @@ class ReaderActivity : AppCompatActivity() {
         savePage()
     }
 
-    /** Toque numa página: tenta isolar o balão; se não achar, zoom no ponto. */
+    private fun clearActiveBalloonTarget() {
+        activePageView = null
+        activeWebtoonView = null
+        activeWebtoonSrcW = 0
+        activeWebtoonSrcH = 0
+        activePageUri = null
+        activeBalloonRect = null
+    }
+
+    /** Toque numa página (única ou spread): tenta isolar o balão; sem balão, alterna chrome. */
     private fun onTap(view: SubsamplingScaleImageView, uri: Uri, sx: Float, sy: Float) {
         activePageView = view
+        activeWebtoonView = null
+        activeWebtoonSrcW = 0
+        activeWebtoonSrcH = 0
         activePageUri = uri
-        val srcW = view.sWidth
-        val srcH = view.sHeight
+        val croppedW = view.sWidth
+        val croppedH = view.sHeight
+        val useCrop = ReaderPrefs.cropBorders(this)
         lifecycleScope.launch {
+            val off = if (useCrop) CropBorders.offsetFor(uri) else Point(0, 0)
+            val fullSize = if (useCrop) withContext(Dispatchers.IO) { decodeBounds(uri) } else null
+            val fullW = fullSize?.x ?: croppedW
+            val fullH = fullSize?.y ?: croppedH
             val det = withContext(Dispatchers.Default) {
-                BalloonDetector.detect(contentResolver, uri, sx, sy, srcW, srcH)
+                BalloonDetector.detect(contentResolver, uri, sx + off.x, sy + off.y, fullW, fullH)
             }
             val bmp: Bitmap? = if (det != null) withContext(Dispatchers.IO) {
                 BalloonDetector.shapedCrop(contentResolver, uri, det)
             } else null
 
-            // Ignora resultado se o usuário já mudou de página durante a detecção
-            if (activePageUri != uri) {
+            // Ignora resultado se o usuário já mudou de página ou modo durante a detecção
+            if (activePageUri != uri || activePageView !== view || activeMode == DisplayMode.WEBTOON) {
                 bmp?.recycle()
                 return@launch
             }
@@ -298,7 +459,43 @@ class ReaderActivity : AppCompatActivity() {
             // Zoom normal do documento = toque duplo (tratado pelo SubsamplingScaleImageView).
             if (bmp != null && det != null) {
                 activeBalloonRect = det.rect
-                showBalloon(view, det.rect, bmp)
+                showPagedBalloon(view, det.rect, off, bmp)
+            } else {
+                toggleChrome()
+            }
+        }
+    }
+
+    /** Toque em uma tira webtoon: detecta balão nas dimensões originais ou alterna chrome. */
+    private fun onWebtoonTap(
+        view: ImageView,
+        uri: Uri,
+        srcX: Float,
+        srcY: Float,
+        srcW: Int,
+        srcH: Int
+    ) {
+        activeWebtoonView = view
+        activePageView = null
+        activeWebtoonSrcW = srcW
+        activeWebtoonSrcH = srcH
+        activePageUri = uri
+        lifecycleScope.launch {
+            val det = withContext(Dispatchers.Default) {
+                BalloonDetector.detect(contentResolver, uri, srcX, srcY, srcW, srcH)
+            }
+            val bmp: Bitmap? = if (det != null) withContext(Dispatchers.IO) {
+                BalloonDetector.shapedCrop(contentResolver, uri, det)
+            } else null
+
+            if (activePageUri != uri || activeWebtoonView !== view || activeMode != DisplayMode.WEBTOON) {
+                bmp?.recycle()
+                return@launch
+            }
+
+            if (bmp != null && det != null) {
+                activeBalloonRect = det.rect
+                showWebtoonBalloon(view, det.rect, srcW, srcH, bmp)
             } else {
                 toggleChrome()
             }
@@ -307,31 +504,100 @@ class ReaderActivity : AppCompatActivity() {
 
     /** Toque com overlay aberto: pula direto p/ outro balão ou fecha se tocar no atual/vazio. */
     private fun onOverlayTap(vx: Float, vy: Float) {
-        val view = activePageView
-        val uri = activePageUri
-        if (view == null || uri == null || !view.isReady || isInsideBalloonImage(vx, vy)) {
+        if (isInsideBalloonImage(vx, vy)) {
             hideBalloon()
             return
         }
-        val pt = view.viewToSourceCoord(vx, vy)
+        if (activeMode == DisplayMode.WEBTOON) {
+            onWebtoonOverlayTap(vx, vy)
+            return
+        }
+        val view = activePageView
+        val uri = activePageUri
+        if (view == null || uri == null || !view.isReady) {
+            hideBalloon()
+            return
+        }
+        val viewOff = viewOffsetInOverlay(view)
+        val localX = vx - viewOff.x
+        val localY = vy - viewOff.y
+        if (localX < 0f || localX > view.width || localY < 0f || localY > view.height) {
+            hideBalloon()
+            return
+        }
+        val pt = view.viewToSourceCoord(localX, localY)
         if (pt == null) {
             hideBalloon()
             return
         }
-        val srcW = view.sWidth
-        val srcH = view.sHeight
+        val croppedW = view.sWidth
+        val croppedH = view.sHeight
+        val useCrop = ReaderPrefs.cropBorders(this)
         val currentRect = activeBalloonRect
         lifecycleScope.launch {
+            val off = if (useCrop) CropBorders.offsetFor(uri) else Point(0, 0)
+            val fullSize = if (useCrop) withContext(Dispatchers.IO) { decodeBounds(uri) } else null
+            val fullW = fullSize?.x ?: croppedW
+            val fullH = fullSize?.y ?: croppedH
             val det = withContext(Dispatchers.Default) {
-                BalloonDetector.detect(contentResolver, uri, pt.x, pt.y, srcW, srcH)
+                BalloonDetector.detect(contentResolver, uri, pt.x + off.x, pt.y + off.y, fullW, fullH)
             }
             if (det != null && det.rect != currentRect) {
                 val bmp = withContext(Dispatchers.IO) {
                     BalloonDetector.shapedCrop(contentResolver, uri, det)
                 }
                 if (bmp != null) {
-                    activeBalloonRect = det.rect
-                    showBalloon(view, det.rect, bmp)
+                    if (activePageUri == uri && activePageView === view && activeMode != DisplayMode.WEBTOON) {
+                        activeBalloonRect = det.rect
+                        showPagedBalloon(view, det.rect, off, bmp)
+                    } else {
+                        bmp.recycle()
+                    }
+                    return@launch
+                }
+            }
+            hideBalloon()
+        }
+    }
+
+    private fun onWebtoonOverlayTap(vx: Float, vy: Float) {
+        val view = activeWebtoonView
+        val uri = activePageUri
+        val srcW = activeWebtoonSrcW
+        val srcH = activeWebtoonSrcH
+        if (view == null || uri == null || srcW <= 0 || srcH <= 0 || !view.isAttachedToWindow) {
+            hideBalloon()
+            return
+        }
+        val viewOff = viewOffsetInOverlay(view)
+        val localX = vx - viewOff.x
+        val localY = vy - viewOff.y
+        if (localX < 0f || localX > view.width || localY < 0f || localY > view.height) {
+            hideBalloon()
+            return
+        }
+        val contentW = (view.width - view.paddingLeft - view.paddingRight).coerceAtLeast(1)
+        val contentH = (view.height - view.paddingTop - view.paddingBottom).coerceAtLeast(1)
+        val clampedX = (localX - view.paddingLeft).coerceIn(0f, contentW.toFloat())
+        val clampedY = (localY - view.paddingTop).coerceIn(0f, contentH.toFloat())
+        val srcX = clampedX / contentW * srcW
+        val srcY = clampedY / contentH * srcH
+        val currentRect = activeBalloonRect
+        lifecycleScope.launch {
+            val det = withContext(Dispatchers.Default) {
+                BalloonDetector.detect(contentResolver, uri, srcX, srcY, srcW, srcH)
+            }
+            if (det != null && det.rect != currentRect) {
+                val bmp = withContext(Dispatchers.IO) {
+                    BalloonDetector.shapedCrop(contentResolver, uri, det)
+                }
+                if (bmp != null) {
+                    if (activePageUri == uri && activeWebtoonView === view && activeMode == DisplayMode.WEBTOON) {
+                        activeBalloonRect = det.rect
+                        showWebtoonBalloon(view, det.rect, srcW, srcH, bmp)
+                    } else {
+                        bmp.recycle()
+                    }
                     return@launch
                 }
             }
@@ -347,17 +613,78 @@ class ReaderActivity : AppCompatActivity() {
         return vx in (cx - halfW)..(cx + halfW) && vy in (cy - halfH)..(cy + halfH)
     }
 
-    /** Posiciona o balão sobre onde ele está na página e infla ~2x mantendo dentro da tela. */
-    private fun showBalloon(view: SubsamplingScaleImageView, rect: Rect, bmp: Bitmap) {
-        val tl = view.sourceToViewCoord(rect.left.toFloat(), rect.top.toFloat())
-        val br = view.sourceToViewCoord(rect.right.toFloat(), rect.bottom.toFloat())
-        if (tl == null || br == null) { bmp.recycle(); return }
-
-        val p = BalloonLayout.place(
-            tl.x, tl.y, br.x, br.y,
-            overlay.width.takeIf { it > 0 } ?: view.width,
-            overlay.height.takeIf { it > 0 } ?: view.height
+    private fun viewOffsetInOverlay(view: View): PointF {
+        val viewLoc = IntArray(2)
+        val overlayLoc = IntArray(2)
+        view.getLocationInWindow(viewLoc)
+        // O pai do overlay é sempre visível e tem a mesma origem (match_parent) mesmo no 1º balão
+        val ref = (overlay.parent as? View) ?: overlay
+        ref.getLocationInWindow(overlayLoc)
+        return PointF(
+            (viewLoc[0] - overlayLoc[0]).toFloat(),
+            (viewLoc[1] - overlayLoc[1]).toFloat()
         )
+    }
+
+    /** Posiciona o balão sobre onde ele está na página SSIV (descontando crop se ativo). */
+    private fun showPagedBalloon(
+        view: SubsamplingScaleImageView,
+        rect: Rect,
+        cropOffset: Point,
+        bmp: Bitmap
+    ) {
+        val tl = view.sourceToViewCoord(
+            (rect.left - cropOffset.x).toFloat(),
+            (rect.top - cropOffset.y).toFloat()
+        )
+        val br = view.sourceToViewCoord(
+            (rect.right - cropOffset.x).toFloat(),
+            (rect.bottom - cropOffset.y).toFloat()
+        )
+        if (tl == null || br == null) { bmp.recycle(); return }
+        val viewOff = viewOffsetInOverlay(view)
+        showBalloonAt(
+            tl.x + viewOff.x, tl.y + viewOff.y,
+            br.x + viewOff.x, br.y + viewOff.y,
+            bmp, view.width, view.height
+        )
+    }
+
+    /** Posiciona o balão sobre uma tira webtoon mapeando linearmente do espaço fonte para a view. */
+    private fun showWebtoonBalloon(
+        view: ImageView,
+        rect: Rect,
+        srcW: Int,
+        srcH: Int,
+        bmp: Bitmap
+    ) {
+        if (srcW <= 0 || srcH <= 0 || view.width <= 0 || view.height <= 0) {
+            bmp.recycle()
+            return
+        }
+        val contentW = (view.width - view.paddingLeft - view.paddingRight).coerceAtLeast(1)
+        val contentH = (view.height - view.paddingTop - view.paddingBottom).coerceAtLeast(1)
+        val viewOff = viewOffsetInOverlay(view)
+        val tlX = viewOff.x + view.paddingLeft + rect.left.toFloat() / srcW * contentW
+        val tlY = viewOff.y + view.paddingTop + rect.top.toFloat() / srcH * contentH
+        val brX = viewOff.x + view.paddingLeft + rect.right.toFloat() / srcW * contentW
+        val brY = viewOff.y + view.paddingTop + rect.bottom.toFloat() / srcH * contentH
+        showBalloonAt(tlX, tlY, brX, brY, bmp, view.width, view.height)
+    }
+
+    private fun showBalloonAt(
+        tlX: Float,
+        tlY: Float,
+        brX: Float,
+        brY: Float,
+        bmp: Bitmap,
+        fallbackW: Int,
+        fallbackH: Int
+    ) {
+        val ref = overlay.parent as? View
+        val containerW = overlay.width.takeIf { it > 0 } ?: ref?.width?.takeIf { it > 0 } ?: fallbackW
+        val containerH = overlay.height.takeIf { it > 0 } ?: ref?.height?.takeIf { it > 0 } ?: fallbackH
+        val p = BalloonLayout.place(tlX, tlY, brX, brY, containerW, containerH)
         val lp = balloonImage.layoutParams as FrameLayout.LayoutParams
         lp.gravity = Gravity.TOP or Gravity.START
         lp.width = p.width
@@ -405,22 +732,48 @@ class ReaderActivity : AppCompatActivity() {
         overlay.animate().alpha(0f).setDuration(150).start()
     }
 
+    private fun hideBalloonImmediate() {
+        activeBalloonRect = null
+        overlay.animate().cancel()
+        balloonImage.animate().cancel()
+        overlay.visibility = View.GONE
+        overlay.alpha = 0f
+        balloonImage.scaleX = 1f
+        balloonImage.scaleY = 1f
+        balloonImage.translationX = 0f
+        balloonImage.translationY = 0f
+        balloonImage.setImageDrawable(null)
+        balloonBmp?.recycle()
+        balloonBmp = null
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (pages.isNotEmpty()) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
-                    pager.currentItem = (pager.currentItem + 1).coerceAtMost(pages.lastIndex)
+                    goToPage(currentPageIndex() + 1)
                     return true
                 }
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
-                    pager.currentItem = (pager.currentItem - 1).coerceAtLeast(0)
+                    goToPage(currentPageIndex() - 1)
                     return true
                 }
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        goImmersive()
+        if (overlay.visibility == View.VISIBLE) hideBalloonImmediate()
+        if (isDraggingSlider) positionPreviewBox()
+        if (newConfig.orientation != lastOrientation) {
+            lastOrientation = newConfig.orientation
+            if (pages.isNotEmpty()) applyDisplayMode(currentPageIndex())
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -431,6 +784,11 @@ class ReaderActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         cancelAutoHide()
+        modeJob?.cancel()
+        modeJob = null
+        releaseWebtoon()
+        pager.adapter = null
+        clearActiveBalloonTarget()
         settingsDialog?.dismiss()
         settingsDialog = null
         previewJob?.cancel()
@@ -600,7 +958,130 @@ class ReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun onDisplayModeChanged() { /* integrado na fase 2 */ }
+    private fun onDisplayModeChanged() {
+        if (pages.isNotEmpty()) applyDisplayMode(currentPageIndex())
+    }
+
+    private fun resolveDisplayMode(): DisplayMode = when {
+        ReaderPrefs.webtoon(this) -> DisplayMode.WEBTOON
+        ReaderPrefs.doublePage(this) &&
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE -> DisplayMode.DOUBLE
+        else -> DisplayMode.SINGLE
+    }
+
+    private fun applyDisplayMode(targetPage: Int) {
+        modeJob?.cancel()
+        modeJob = null
+        hideBalloonImmediate()
+        clearActiveBalloonTarget()
+
+        val clamped = Recents.clampPage(targetPage, pages.size)
+        val nextMode = resolveDisplayMode()
+        if (nextMode == DisplayMode.DOUBLE && pageIsWide == null) {
+            loading.visibility = View.VISIBLE
+            modeJob = lifecycleScope.launch {
+                val isWide = ensurePageIsWide()
+                loading.visibility = View.GONE
+                if (resolveDisplayMode() == DisplayMode.DOUBLE) {
+                    bindResolvedMode(DisplayMode.DOUBLE, clamped, isWide)
+                }
+            }
+            return
+        }
+        loading.visibility = View.GONE
+        bindResolvedMode(nextMode, clamped, pageIsWide)
+    }
+
+    private fun bindResolvedMode(
+        mode: DisplayMode,
+        targetPage: Int,
+        isWide: List<Boolean>?
+    ) {
+        activeMode = mode
+        currentPage = targetPage
+        val cropBorders = ReaderPrefs.cropBorders(this)
+
+        when (mode) {
+            DisplayMode.WEBTOON -> {
+                pager.adapter = null
+                pager.visibility = View.GONE
+                releaseWebtoon()
+                webtoonList.visibility = View.VISIBLE
+                val adapter = WebtoonAdapter(pages, ::onWebtoonTap, lifecycleScope)
+                webtoonAdapter = adapter
+                webtoonList.adapter = adapter
+                isProgrammaticWebtoonScroll = true
+                webtoonLayoutManager?.scrollToPositionWithOffset(targetPage, 0)
+                webtoonList.post { isProgrammaticWebtoonScroll = false }
+            }
+
+            DisplayMode.DOUBLE -> {
+                releaseWebtoon()
+                webtoonList.visibility = View.GONE
+                pager.visibility = View.VISIBLE
+                val built = Spreads.build(isWide ?: List(pages.size) { false }, ReaderPrefs.spreadShift(this))
+                spreads = built
+                val spreadIndex = Spreads.spreadIndexOf(targetPage, built)
+                isBindingMode = true
+                try {
+                    pager.adapter = SpreadAdapter(built, pages, cropBorders, ::onTap)
+                    pager.setCurrentItem(spreadIndex, false)
+                } finally {
+                    isBindingMode = false
+                }
+            }
+
+            DisplayMode.SINGLE -> {
+                releaseWebtoon()
+                webtoonList.visibility = View.GONE
+                pager.visibility = View.VISIBLE
+                spreads = emptyList()
+                isBindingMode = true
+                try {
+                    pager.adapter = PageAdapter(pages, cropBorders, ::onTap)
+                    pager.setCurrentItem(targetPage, false)
+                } finally {
+                    isBindingMode = false
+                }
+            }
+        }
+        updateChrome(targetPage)
+        savePage(targetPage)
+    }
+
+    private fun releaseWebtoon() {
+        webtoonAdapter?.release()
+        webtoonAdapter = null
+        webtoonList.adapter = null
+    }
+
+    private suspend fun ensurePageIsWide(): List<Boolean> {
+        pageIsWide?.let { return it }
+        val computed = withContext(Dispatchers.IO) {
+            pages.map { uri ->
+                val size = decodeBounds(uri)
+                size != null && size.x > size.y
+            }
+        }
+        pageIsWide = computed
+        return computed
+    }
+
+    private fun decodeBounds(uri: Uri): Point? {
+        fullSizeCache[uri.toString()]?.let { return it }
+        return try {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+            Point(opts.outWidth, opts.outHeight).also { fullSizeCache[uri.toString()] = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     private fun positionPreviewBox() {
         val lp = previewBox.layoutParams as FrameLayout.LayoutParams
@@ -681,6 +1162,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private class PageAdapter(
         private val pages: List<Uri>,
+        private val cropBorders: Boolean,
         private val onTap: (SubsamplingScaleImageView, Uri, Float, Float) -> Unit
     ) : RecyclerView.Adapter<PageAdapter.VH>() {
 
@@ -689,43 +1171,63 @@ class ReaderActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context)
                 .inflate(R.layout.item_page, parent, false) as SubsamplingScaleImageView
-            attachTap(v)
+            configurePagedView(v, onTap)
             return VH(v)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
-            holder.image.recycle()
-            holder.image.tag = pages[position]
-            holder.image.setImage(ImageSource.uri(pages[position]))
+            bindPagedView(holder.image, pages[position], cropBorders)
         }
 
         override fun getItemCount() = pages.size
 
         override fun onViewRecycled(holder: VH) {
             holder.image.recycle()
+            holder.image.tag = null
+        }
+    }
+
+    private class SpreadAdapter(
+        private val spreads: List<IntArray>,
+        private val pages: List<Uri>,
+        private val cropBorders: Boolean,
+        private val onTap: (SubsamplingScaleImageView, Uri, Float, Float) -> Unit
+    ) : RecyclerView.Adapter<SpreadAdapter.VH>() {
+
+        class VH(root: View) : RecyclerView.ViewHolder(root) {
+            val pageA: SubsamplingScaleImageView = root.findViewById(R.id.pageA)
+            val pageB: SubsamplingScaleImageView = root.findViewById(R.id.pageB)
         }
 
-        @SuppressLint("ClickableViewAccessibility")
-        private fun attachTap(view: SubsamplingScaleImageView) {
-            view.setOnImageEventListener(object : SubsamplingScaleImageView.DefaultOnImageEventListener() {
-                override fun onReady() {
-                    view.maxScale = view.minScale * 5f
-                    view.setDoubleTapZoomScale(view.minScale * 2.8f)
-                }
-            })
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val v = LayoutInflater.from(parent.context)
+                .inflate(R.layout.item_spread, parent, false)
+            return VH(v).also {
+                configurePagedView(it.pageA, onTap)
+                configurePagedView(it.pageB, onTap)
+            }
+        }
 
-            val detector = GestureDetector(view.context,
-                object : GestureDetector.SimpleOnGestureListener() {
-                    override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                        if (!view.isReady) return false
-                        val p: PointF = view.viewToSourceCoord(e.x, e.y) ?: return false
-                        val uri = view.tag as? Uri ?: return false
-                        onTap(view, uri, p.x, p.y)
-                        return true
-                    }
-                })
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val spread = spreads[position]
+            bindPagedView(holder.pageA, pages[spread[0]], cropBorders)
+            if (spread.size > 1) {
+                holder.pageB.visibility = View.VISIBLE
+                bindPagedView(holder.pageB, pages[spread[1]], cropBorders)
+            } else {
+                holder.pageB.recycle()
+                holder.pageB.tag = null
+                holder.pageB.visibility = View.GONE
+            }
+        }
 
-            view.setOnTouchListener { _, ev -> detector.onTouchEvent(ev); false }
+        override fun getItemCount() = spreads.size
+
+        override fun onViewRecycled(holder: VH) {
+            holder.pageA.recycle()
+            holder.pageA.tag = null
+            holder.pageB.recycle()
+            holder.pageB.tag = null
         }
     }
 }

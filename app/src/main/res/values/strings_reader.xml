@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_settings">Configurações do leitor</string>
+    <string name="settings_title">Configurações de leitura</string>
+    <string name="settings_rtl">Leitura direita → esquerda (mangá)</string>
+    <string name="settings_brightness">Brilho</string>
+    <string name="settings_brightness_auto">Automático</string>
+    <string name="settings_dimmer">Escurecer tela</string>
+    <string name="settings_keep_screen_on">Manter tela ligada</string>
+    <string name="settings_display_section">Exibição</string>
+    <string name="settings_crop_borders">Cortar bordas</string>
+    <string name="settings_double_page">Página dupla (paisagem)</string>
+    <string name="settings_spread_shift">Deslocar página dupla</string>
+    <string name="settings_webtoon">Modo webtoon</string>
+    <string name="page_preview_desc">Pré-visualização da página</string>
+</resources>

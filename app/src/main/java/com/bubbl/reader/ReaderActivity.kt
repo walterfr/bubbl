@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PointF
 import android.graphics.Rect
 import android.net.Uri
@@ -15,6 +16,7 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -31,9 +33,14 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.davemorrissey.labs.subscaleview.ImageSource
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,6 +49,8 @@ class ReaderActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_SOURCE = "com.bubbl.reader.SOURCE"
         private const val EXTRA_FOLDER = "com.bubbl.reader.FOLDER"
+        private const val CHROME_FADE_MS = 180L
+        private const val CHROME_HIDE_DELAY_MS = 2500L
 
         /** Uri de origem e flag de pasta vão no Intent p/ reabrir após a morte do processo. */
         fun intent(ctx: Context, source: Uri, folder: Boolean): Intent =
@@ -51,6 +60,11 @@ class ReaderActivity : AppCompatActivity() {
     }
 
     private lateinit var pager: ViewPager2
+    private lateinit var chromeTop: View
+    private lateinit var chromeBottom: View
+    private lateinit var dimmerOverlay: View
+    private lateinit var previewBox: View
+    private lateinit var previewImage: ImageView
     private lateinit var label: TextView
     private lateinit var slider: Slider
     private lateinit var btnDirection: ImageButton
@@ -61,6 +75,13 @@ class ReaderActivity : AppCompatActivity() {
     private var activePageView: SubsamplingScaleImageView? = null
     private var activePageUri: Uri? = null
     private var activeBalloonRect: Rect? = null
+
+    private var chromeVisible = true
+    private var hideChromeJob: Job? = null
+    private var isDraggingSlider = false
+    private var previewJob: Job? = null
+    private var previewBmp: Bitmap? = null
+    private var settingsDialog: BottomSheetDialog? = null
 
     private var key: String? = null
     private var pages: List<Uri> = emptyList()
@@ -73,6 +94,11 @@ class ReaderActivity : AppCompatActivity() {
         goImmersive()
 
         pager = findViewById(R.id.pager)
+        chromeTop = findViewById(R.id.chromeTop)
+        chromeBottom = findViewById(R.id.chromeBottom)
+        dimmerOverlay = findViewById(R.id.dimmerOverlay)
+        previewBox = findViewById(R.id.previewBox)
+        previewImage = findViewById(R.id.previewImage)
         label = findViewById(R.id.pageLabel)
         slider = findViewById(R.id.pageSlider)
         btnDirection = findViewById(R.id.btnDirection)
@@ -81,8 +107,9 @@ class ReaderActivity : AppCompatActivity() {
         balloonImage = findViewById(R.id.balloonImage)
         // barras escondidas, mas o recorte da câmera ainda pode cobrir o chrome
         val cutout = WindowInsetsCompat.Type.displayCutout()
-        findViewById<View>(R.id.chromeTop).padForInsets(cutout, bottom = false)
-        findViewById<View>(R.id.chromeBottom).padForInsets(cutout, top = false)
+        chromeTop.padForInsets(cutout, bottom = false)
+        chromeBottom.padForInsets(cutout, top = false)
+        applyDisplaySettings()
         val overlayDetector = GestureDetector(this,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent): Boolean = true
@@ -93,6 +120,7 @@ class ReaderActivity : AppCompatActivity() {
             })
         overlay.setOnTouchListener { _, ev -> overlayDetector.onTouchEvent(ev) }
         findViewById<ImageButton>(R.id.btnBack).setOnClickListener { finish() }
+        findViewById<ImageButton>(R.id.btnSettings).setOnClickListener { showSettingsSheet() }
 
         // Back fecha o overlay antes de sair
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -150,7 +178,10 @@ class ReaderActivity : AppCompatActivity() {
         pager.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         updateDirectionButton()
         btnDirection.visibility = View.VISIBLE
-        btnDirection.setOnClickListener { toggleDirection() }
+        btnDirection.setOnClickListener {
+            toggleDirection()
+            if (chromeVisible) scheduleAutoHide()
+        }
 
         pager.adapter = PageAdapter(pages) { view, uri, sx, sy -> onTap(view, uri, sx, sy) }
 
@@ -160,8 +191,26 @@ class ReaderActivity : AppCompatActivity() {
             slider.valueFrom = 1f
             slider.valueTo = pages.size.toFloat()
             slider.value = PageSlider.valueFor(start, pages.size, rtl)
+            slider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(slider: Slider) {
+                    isDraggingSlider = true
+                    cancelAutoHide()
+                    positionPreviewBox()
+                    loadSliderPreview(PageSlider.indexFor(slider.value, pages.size, rtl))
+                }
+
+                override fun onStopTrackingTouch(slider: Slider) {
+                    isDraggingSlider = false
+                    hideSliderPreview()
+                    if (chromeVisible) scheduleAutoHide()
+                }
+            })
             slider.addOnChangeListener { _, value, fromUser ->
-                if (fromUser) pager.setCurrentItem(PageSlider.indexFor(value, pages.size, rtl), false)
+                if (fromUser) {
+                    val target = PageSlider.indexFor(value, pages.size, rtl)
+                    pager.setCurrentItem(target, false)
+                    if (isDraggingSlider) loadSliderPreview(target)
+                }
             }
         }
 
@@ -173,10 +222,12 @@ class ReaderActivity : AppCompatActivity() {
                 activeBalloonRect = null
                 updateChrome(position)
                 savePage(position)
+                if (chromeVisible && !isDraggingSlider) scheduleAutoHide()
             }
         })
         pager.setCurrentItem(start, false)
         updateChrome(start)
+        scheduleAutoHide()
     }
 
     private fun updateChrome(position: Int) {
@@ -237,11 +288,19 @@ class ReaderActivity : AppCompatActivity() {
                 BalloonDetector.shapedCrop(contentResolver, uri, det)
             } else null
 
-            // Toque único só amplia o balão. Sem balão: nada.
+            // Ignora resultado se o usuário já mudou de página durante a detecção
+            if (activePageUri != uri) {
+                bmp?.recycle()
+                return@launch
+            }
+
+            // Toque único amplia o balão; sem balão alterna o chrome do leitor.
             // Zoom normal do documento = toque duplo (tratado pelo SubsamplingScaleImageView).
             if (bmp != null && det != null) {
                 activeBalloonRect = det.rect
                 showBalloon(view, det.rect, bmp)
+            } else {
+                toggleChrome()
             }
         }
     }
@@ -364,11 +423,252 @@ class ReaderActivity : AppCompatActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) goImmersive()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        cancelAutoHide()
+        settingsDialog?.dismiss()
+        settingsDialog = null
+        previewJob?.cancel()
+        previewJob = null
+        previewImage.setImageDrawable(null)
+        previewBmp?.recycle()
+        previewBmp = null
         balloonBmp?.recycle()
         balloonBmp = null
     }
+
+    private fun toggleChrome() = setChromeVisible(!chromeVisible)
+
+    private fun setChromeVisible(visible: Boolean) {
+        chromeVisible = visible
+        cancelAutoHide()
+        if (visible) {
+            showBar(chromeTop)
+            showBar(chromeBottom)
+            scheduleAutoHide()
+        } else {
+            hideBar(chromeTop)
+            hideBar(chromeBottom)
+        }
+    }
+
+    private fun showBar(v: View) {
+        v.animate().cancel()
+        if (v.visibility != View.VISIBLE) {
+            v.alpha = 0f
+            v.visibility = View.VISIBLE
+        }
+        v.animate().alpha(1f).setDuration(CHROME_FADE_MS).start()
+    }
+
+    private fun hideBar(v: View) {
+        v.animate().cancel()
+        if (v.visibility != View.VISIBLE) return
+        v.animate().alpha(0f).setDuration(CHROME_FADE_MS).withEndAction {
+            v.visibility = View.GONE
+        }.start()
+    }
+
+    private fun scheduleAutoHide() {
+        cancelAutoHide()
+        hideChromeJob = lifecycleScope.launch {
+            delay(CHROME_HIDE_DELAY_MS)
+            if (!isDraggingSlider && settingsDialog?.isShowing != true) {
+                setChromeVisible(false)
+            }
+        }
+    }
+
+    private fun cancelAutoHide() {
+        hideChromeJob?.cancel()
+        hideChromeJob = null
+    }
+
+    /** Aplica brilho da janela, filtro escuro e manutenção de tela ligada. */
+    private fun applyDisplaySettings() {
+        val brightness = ReaderPrefs.brightness(this)
+        val lp = window.attributes
+        if (lp.screenBrightness != brightness) {
+            lp.screenBrightness = brightness
+            window.attributes = lp
+        }
+        // Espelha no diálogo aberto para pré-visualizar o brilho ao vivo
+        settingsDialog?.window?.let { w ->
+            val wlp = w.attributes
+            if (wlp.screenBrightness != brightness) {
+                wlp.screenBrightness = brightness
+                w.attributes = wlp
+            }
+        }
+
+        val dimmer = ReaderPrefs.dimmer(this)
+        dimmerOverlay.alpha = dimmer
+        dimmerOverlay.visibility = if (dimmer > 0f) View.VISIBLE else View.GONE
+
+        if (ReaderPrefs.keepScreenOn(this)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun showSettingsSheet() {
+        cancelAutoHide()
+        settingsDialog?.dismiss()
+
+        val dialog = BottomSheetDialog(this)
+        val view = LayoutInflater.from(this).inflate(R.layout.sheet_reader_settings, null)
+        dialog.setContentView(view)
+
+        val switchRtl = view.findViewById<MaterialSwitch>(R.id.switchRtl)
+        switchRtl.isEnabled = pages.isNotEmpty()
+        switchRtl.isChecked = rtl
+        switchRtl.setOnCheckedChangeListener { _, checked ->
+            if (checked != rtl && pages.isNotEmpty()) toggleDirection()
+        }
+
+        val switchAuto = view.findViewById<MaterialSwitch>(R.id.switchAutoBrightness)
+        val sliderBrightness = view.findViewById<Slider>(R.id.sliderBrightness)
+        val currentBrightness = ReaderPrefs.brightness(this)
+        val isAuto = currentBrightness < 0f
+        switchAuto.isChecked = isAuto
+        sliderBrightness.isEnabled = !isAuto
+        sliderBrightness.value = if (isAuto) 0.5f else currentBrightness.coerceIn(
+            ReaderPrefs.MIN_BRIGHTNESS,
+            ReaderPrefs.MAX_BRIGHTNESS
+        )
+        switchAuto.setOnCheckedChangeListener { _, checked ->
+            sliderBrightness.isEnabled = !checked
+            val next = if (checked) ReaderPrefs.BRIGHTNESS_AUTO else sliderBrightness.value
+            ReaderPrefs.setBrightness(this, next)
+            applyDisplaySettings()
+        }
+        sliderBrightness.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) {
+                if (switchAuto.isChecked) switchAuto.isChecked = false
+                ReaderPrefs.setBrightness(this, value)
+                applyDisplaySettings()
+            }
+        }
+
+        val sliderDimmer = view.findViewById<Slider>(R.id.sliderDimmer)
+        sliderDimmer.value = ReaderPrefs.dimmer(this)
+        sliderDimmer.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) {
+                ReaderPrefs.setDimmer(this, value)
+                applyDisplaySettings()
+            }
+        }
+
+        val switchKeepScreenOn = view.findViewById<MaterialSwitch>(R.id.switchKeepScreenOn)
+        switchKeepScreenOn.isChecked = ReaderPrefs.keepScreenOn(this)
+        switchKeepScreenOn.setOnCheckedChangeListener { _, checked ->
+            ReaderPrefs.setKeepScreenOn(this, checked)
+            applyDisplaySettings()
+        }
+
+        bindDisplaySwitch(view, R.id.switchCropBorders, ReaderPrefs::cropBorders, ReaderPrefs::setCropBorders)
+        bindDisplaySwitch(view, R.id.switchDoublePage, ReaderPrefs::doublePage, ReaderPrefs::setDoublePage)
+        bindDisplaySwitch(view, R.id.switchSpreadShift, ReaderPrefs::spreadShift, ReaderPrefs::setSpreadShift)
+        bindDisplaySwitch(view, R.id.switchWebtoon, ReaderPrefs::webtoon, ReaderPrefs::setWebtoon)
+
+        dialog.setOnDismissListener {
+            if (settingsDialog === dialog) settingsDialog = null
+            if (chromeVisible) scheduleAutoHide()
+        }
+        settingsDialog = dialog
+        dialog.show()
+        applyDisplaySettings()
+    }
+
+    private fun bindDisplaySwitch(
+        root: View,
+        id: Int,
+        getter: (Context) -> Boolean,
+        setter: (Context, Boolean) -> Unit
+    ) {
+        val sw = root.findViewById<MaterialSwitch>(id)
+        sw.isChecked = getter(this)
+        sw.setOnCheckedChangeListener { _, checked ->
+            setter(this, checked)
+            onDisplayModeChanged()
+        }
+    }
+
+    private fun onDisplayModeChanged() { /* integrado na fase 2 */ }
+
+    private fun positionPreviewBox() {
+        val lp = previewBox.layoutParams as FrameLayout.LayoutParams
+        val bottomPad = (chromeBottom.height - dp(8)).coerceAtLeast(dp(16))
+        if (lp.bottomMargin != bottomPad) {
+            lp.bottomMargin = bottomPad
+            previewBox.layoutParams = lp
+        }
+    }
+
+    private fun loadSliderPreview(index: Int) {
+        val uri = pages.getOrNull(index) ?: return
+        previewJob?.cancel()
+        val targetSize = dp(160)
+        previewJob = lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                decodeSampledBitmap(uri, targetSize)
+            }
+            if (!isActive || !isDraggingSlider) {
+                bmp?.recycle()
+                return@launch
+            }
+            if (bmp != null) {
+                val old = previewBmp
+                previewImage.setImageBitmap(bmp)
+                previewBmp = bmp
+                old?.recycle()
+                previewBox.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun hideSliderPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        previewBox.visibility = View.GONE
+        previewImage.setImageDrawable(null)
+        previewBmp?.recycle()
+        previewBmp = null
+    }
+
+    private fun decodeSampledBitmap(uri: Uri, targetSize: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            } ?: return null
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = ReaderPrefs.calculateInSampleSize(
+                    bounds.outWidth,
+                    bounds.outHeight,
+                    targetSize,
+                    targetSize
+                )
+            }
+            contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun goImmersive() {
         WindowCompat.setDecorFitsSystemWindows(window, false)

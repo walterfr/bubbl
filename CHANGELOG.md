@@ -5,10 +5,21 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.3.1] - 2026-12-26
+
+### Adicionado
+- Splash com a arte do app ao abrir pelo ícone (retrato e paisagem).
+
 ### Alterado
 - OpenCV 4.10.0 → 4.14.0: libs `arm64-v8a` alinhadas a páginas de 16 KB.
 - Build debug usa o id `com.bubbl.reader.debug` e instala ao lado do release.
 - Releases passam a ser enviadas ao itch.io pela CI (`itch.yml`).
+
+### Corrigido
+- Capas não apareciam na Home: a miniatura nunca era gravada.
+- Prévia do slider não aparecia, pelo mesmo erro ao ler as dimensões.
+- Crash ao tocar num balão depois que o Android limpava o cache por falta de
+  espaço. O livro aberto agora fica em `noBackupFilesDir`.
 
 ## [0.3.0] - 2026-12-26
 

@@ -1,0 +1,5 @@
+• New splash screen with the Bubbl. artwork
+• Fixed: book covers now show on Home
+• Fixed: page preview while dragging the slider
+• Fixed: crash when tapping a balloon on devices low on storage
+• OpenCV 4.14.0, compatible with 16 KB page size devices

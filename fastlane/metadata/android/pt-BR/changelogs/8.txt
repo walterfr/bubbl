@@ -1,0 +1,5 @@
+• Nova splash com a arte do Bubbl.
+• Corrigido: capas voltam a aparecer na Home
+• Corrigido: prévia ao arrastar o slider de página
+• Corrigido: app fechava ao tocar num balão com pouco espaço livre no aparelho
+• OpenCV 4.14.0, compatível com aparelhos de páginas de 16 KB

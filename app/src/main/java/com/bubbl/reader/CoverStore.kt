@@ -34,8 +34,8 @@ object CoverStore {
             out.parentFile?.mkdirs()
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(firstPage)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            } ?: return
+                BitmapFactory.decodeStream(it, null, bounds) // só dimensões: devolve sempre null
+            }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
 
             val opts = BitmapFactory.Options().apply {

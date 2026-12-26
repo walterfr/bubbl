@@ -18,6 +18,8 @@ import org.opencv.core.Point
 import org.opencv.core.Rect as OpenCvRect
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
+import java.io.IOException
+import java.io.InputStream
 
 /**
  * Detecta o balão sob o ponto tocado, em cascata:
@@ -243,7 +245,7 @@ object BalloonDetector {
 
     /** Recorte retangular nítido do balão em alta resolução. */
     private fun crop(resolver: ContentResolver, uri: Uri, rect: Rect): Bitmap? {
-        return resolver.openInputStream(uri)?.use { ins ->
+        return open(resolver, uri)?.use { ins ->
             @Suppress("DEPRECATION")
             val dec = BitmapRegionDecoder.newInstance(ins, false) ?: return null
             val opts = BitmapFactory.Options().apply {
@@ -815,15 +817,20 @@ object BalloonDetector {
         return (r * 299 + g * 587 + b * 114) / 1000
     }
 
+    /** null se a página sumiu ou o acesso foi revogado: vira "sem balão", não crash. */
+    private fun open(resolver: ContentResolver, uri: Uri): InputStream? = try {
+        resolver.openInputStream(uri)
+    } catch (_: IOException) { null } catch (_: SecurityException) { null }
+
     private fun decodeScaled(resolver: ContentResolver, uri: Uri): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        open(resolver, uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight, WORK_MAX * 2)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = resolver.openInputStream(uri)?.use {
+        val decoded = open(resolver, uri)?.use {
             BitmapFactory.decodeStream(it, null, opts)
         } ?: return null
         val maxDim = maxOf(decoded.width, decoded.height)

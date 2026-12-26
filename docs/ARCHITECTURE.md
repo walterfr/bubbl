@@ -42,12 +42,12 @@ gravado pelo reader, lido pela Home ("Continuar lendo") e pelo reader.
 A decisão central: **todo formato vira uma `List<Uri>` de imagens**, então o
 visualizador é único e burro. Estratégia por formato:
 
-- **CBZ/ZIP/EPUB** — `ZipInputStream`, extrai entradas de imagem pro `cacheDir`.
-- **CBR/RAR (RAR4/RAR5), CB7/7z, CBT/TAR** — `libarchive` (`me.zhanghai.android.libarchive`, 100% FOSS) lê via file descriptor no `cacheDir`.
+- **CBZ/ZIP/EPUB** — `ZipInputStream`, extrai entradas de imagem pro `noBackupFilesDir`.
+- **CBR/RAR (RAR4/RAR5), CB7/7z, CBT/TAR** — `libarchive` (`me.zhanghai.android.libarchive`, 100% FOSS) lê via file descriptor no `noBackupFilesDir`.
 - **PDF** — `PdfRenderer` renderiza cada página (~2000px de largura) em JPEG (q=90) no cache.
 - **Imagem única** — copiada pro cache.
 - **Pasta** — `DocumentFile.listFiles()` filtra imagens; usa os `content://` direto.
-- **Reuso de cache (`cacheDir/book/.source`)** — ao terminar a extração, grava o `Uri` de origem e a ordem natural dos arquivos em `.source`; reabrir o mesmo livro (dos recentes ou após morte do processo) reusa o cache instantaneamente sem re-extrair.
+- **Reuso de cache (`noBackupFilesDir/book/.source`)** — ao terminar a extração, grava o `Uri` de origem e a ordem natural dos arquivos em `.source`; reabrir o mesmo livro (dos recentes ou após morte do processo) reusa o cache instantaneamente sem re-extrair.
 
 Arquivos extraídos viram `file://` Uris, e o `SubsamplingScaleImageView` faz
 **tiling** deles — essencial para páginas de mangá em alta resolução sem OOM.
@@ -67,7 +67,7 @@ ignorando zeros à esquerda. Implementação e teste:
 callback roda na thread de IO; a Home reposta na main e mostra
 "Abrindo… 12 / 80" (ou "Abrindo… 12 páginas"). **Cancelar** cancela o `Job`; a
 `CancellationException` é relançada (nunca vira toast de erro). Uma nova
-abertura espera a anterior parar antes de reusar o `cacheDir/book`.
+abertura espera a anterior parar antes de reusar o `noBackupFilesDir/book`.
 
 ## Estado de leitura e reabertura
 
@@ -146,7 +146,7 @@ Toque numa página em `ReaderActivity`:
 - **OpenCV pesa no APK.** O release filtra para `arm64-v8a`/`armeabi-v7a`; o
   debug leva todos os ABIs (emulador x86_64). Em ABI sem lib, a detecção segue
   sem o passo OpenCV.
-- **Extração antecipada.** O livro inteiro é extraído pro `cacheDir` ao abrir —
+- **Extração antecipada.** O livro inteiro é extraído pro `noBackupFilesDir` ao abrir —
   simples e robusto, mas usa disco e demora em livros grandes. Trocar por carga
   sob demanda por página se virar gargalo.
 - **EPUB** é tratado como zip de imagens (ordem por nome); EPUB de quadrinho

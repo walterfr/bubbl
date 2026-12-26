@@ -1213,8 +1213,8 @@ class ReaderActivity : AppCompatActivity() {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            } ?: return null
+                BitmapFactory.decodeStream(it, null, bounds) // só dimensões: devolve sempre null
+            }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
             val opts = BitmapFactory.Options().apply {

@@ -24,7 +24,7 @@ typealias LoadProgress = (done: Int, total: Int?) -> Unit
 
 /**
  * Converte qualquer entrada (arquivo comic ou pasta) numa lista ordenada de Uris de página.
- * Estratégia única: extrai/renderiza tudo para o cacheDir como imagens e devolve file:// Uris,
+ * Estratégia única: extrai/renderiza tudo para o noBackupFilesDir como imagens e devolve file:// Uris,
  * assim o SubsamplingScaleImageView faz tiling nativo em qualquer formato.
  *
  * As cargas são `suspend` e canceláveis (checam o Job a cada página). [LoadProgress] recebe
@@ -69,7 +69,7 @@ object PageLoader {
         val name = displayName(ctx, uri)
         BookHolder.title = name.substringBeforeLast('.')
         val sourceKey = uri.toString()
-        val bookDir = File(ctx.cacheDir, "book")
+        val bookDir = bookDir(ctx)
 
         cachedPagesIn(bookDir, sourceKey)?.let { cached ->
             readCachedTitle(bookDir)?.let { BookHolder.title = it }
@@ -291,8 +291,12 @@ object PageLoader {
         return bos.toByteArray()
     }
 
+    /** Fora do cacheDir: com pouco espaço, o Android apagaria o livro durante a leitura. */
+    private fun bookDir(ctx: Context) = File(ctx.noBackupFilesDir, "book")
+
     private fun freshDir(ctx: Context): File {
-        val d = File(ctx.cacheDir, "book")
+        File(ctx.cacheDir, "book").deleteRecursively() // local usado até a 0.3.0
+        val d = bookDir(ctx)
         if (d.exists()) d.deleteRecursively()
         d.mkdirs()
         return d

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -37,7 +38,7 @@ class WebtoonAdapter(
 ) : RecyclerView.Adapter<WebtoonAdapter.VH>() {
 
     companion object {
-        private const val MAX_BITMAP_HEIGHT = 8192
+        private const val MAX_BITMAP_HEIGHT = 4096
         private const val MIN_FALLBACK_WIDTH = 256
     }
 
@@ -46,6 +47,9 @@ class WebtoonAdapter(
         (externalScope?.coroutineContext ?: Dispatchers.Main.immediate) + ownedJob
     )
     private var attachedWidth = 0
+    private val layoutListener = android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        if (v.width > 0) attachedWidth = v.width
+    }
 
     class VH(val image: ImageView, val placeholderMinHeight: Int) : RecyclerView.ViewHolder(image) {
         var job: Job? = null
@@ -59,9 +63,11 @@ class WebtoonAdapter(
 
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
         attachedWidth = recyclerView.width
-        recyclerView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            if (v.width > 0) attachedWidth = v.width
-        }
+        recyclerView.addOnLayoutChangeListener(layoutListener)
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        recyclerView.removeOnLayoutChangeListener(layoutListener)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -76,6 +82,7 @@ class WebtoonAdapter(
         clear(holder)
         val uri = pages[position]
         holder.boundUri = uri
+        holder.image.tag = uri
 
         val targetW = holder.image.width.takeIf { it > 0 }
             ?: attachedWidth.takeIf { it > 0 }
@@ -85,7 +92,12 @@ class WebtoonAdapter(
         holder.job = scope.launch {
             val decoded = withContext(Dispatchers.IO) {
                 ensureActive()
-                decodeForWidth(resolver, uri, targetW)
+                val res = decodeForWidth(resolver, uri, targetW)
+                if (!isActive) {
+                    res?.bitmap?.recycle()
+                    return@withContext null
+                }
+                res
             } ?: return@launch
 
             if (holder.boundUri != uri) {
@@ -120,6 +132,7 @@ class WebtoonAdapter(
         holder.bitmap?.recycle()
         holder.bitmap = null
         holder.boundUri = null
+        holder.image.tag = null
         holder.srcW = 0
         holder.srcH = 0
     }
@@ -134,7 +147,11 @@ class WebtoonAdapter(
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     val uri = holder.boundUri ?: return false
-                    if (holder.bitmap == null || holder.srcW <= 0 || holder.srcH <= 0) return false
+                    // Sem bitmap ainda (carregando/erro): ainda notifica p/ permitir alternar chrome.
+                    if (holder.bitmap == null || holder.srcW <= 0 || holder.srcH <= 0) {
+                        onTap(view, uri, 0f, 0f, 0, 0)
+                        return true
+                    }
                     val contentW = (view.width - view.paddingLeft - view.paddingRight).coerceAtLeast(1)
                     val contentH = (view.height - view.paddingTop - view.paddingBottom).coerceAtLeast(1)
                     val vx = (e.x - view.paddingLeft).coerceIn(0f, contentW.toFloat())

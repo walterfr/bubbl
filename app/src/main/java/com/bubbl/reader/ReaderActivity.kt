@@ -171,6 +171,7 @@ class ReaderActivity : AppCompatActivity() {
                 if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
                     isProgrammaticWebtoonScroll = false
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
+                    clearActiveBalloonTarget()
                     if (chromeVisible) scheduleAutoHide()
                 }
             }
@@ -265,6 +266,7 @@ class ReaderActivity : AppCompatActivity() {
         this.pages = pages
         pageIsWide = null
         fullSizeCache.clear()
+        CropBorders.clear()
         val entry = key?.let { ReadingStore.get(this, it) }
         setTitleText(BookHolder.title.ifEmpty { entry?.title.orEmpty() })
         val start = Recents.clampPage(entry?.page ?: 0, pages.size)
@@ -445,12 +447,27 @@ class ReaderActivity : AppCompatActivity() {
             val det = withContext(Dispatchers.Default) {
                 BalloonDetector.detect(contentResolver, uri, sx + off.x, sy + off.y, fullW, fullH)
             }
-            val bmp: Bitmap? = if (det != null) withContext(Dispatchers.IO) {
-                BalloonDetector.shapedCrop(contentResolver, uri, det)
+            val bmp: Bitmap? = if (det != null) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val b = BalloonDetector.shapedCrop(contentResolver, uri, det)
+                        if (!isActive) {
+                            b?.recycle()
+                            return@withContext null
+                        }
+                        b
+                    }
+                } catch (e: CancellationException) {
+                    det.mask.recycle()
+                    throw e
+                }
             } else null
 
-            // Ignora resultado se o usuário já mudou de página ou modo durante a detecção
-            if (activePageUri != uri || activePageView !== view || activeMode == DisplayMode.WEBTOON) {
+            // Ignora resultado se o usuário já mudou de página, reciclou a view ou mudou de modo
+            if (activePageUri != uri || activePageView !== view ||
+                !view.isAttachedToWindow || view.tag != uri || !view.isReady ||
+                activeMode == DisplayMode.WEBTOON
+            ) {
                 bmp?.recycle()
                 return@launch
             }
@@ -475,6 +492,10 @@ class ReaderActivity : AppCompatActivity() {
         srcW: Int,
         srcH: Int
     ) {
+        if (srcW <= 0 || srcH <= 0) {
+            toggleChrome()
+            return
+        }
         activeWebtoonView = view
         activePageView = null
         activeWebtoonSrcW = srcW
@@ -484,11 +505,26 @@ class ReaderActivity : AppCompatActivity() {
             val det = withContext(Dispatchers.Default) {
                 BalloonDetector.detect(contentResolver, uri, srcX, srcY, srcW, srcH)
             }
-            val bmp: Bitmap? = if (det != null) withContext(Dispatchers.IO) {
-                BalloonDetector.shapedCrop(contentResolver, uri, det)
+            val bmp: Bitmap? = if (det != null) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val b = BalloonDetector.shapedCrop(contentResolver, uri, det)
+                        if (!isActive) {
+                            b?.recycle()
+                            return@withContext null
+                        }
+                        b
+                    }
+                } catch (e: CancellationException) {
+                    det.mask.recycle()
+                    throw e
+                }
             } else null
 
-            if (activePageUri != uri || activeWebtoonView !== view || activeMode != DisplayMode.WEBTOON) {
+            if (activePageUri != uri || activeWebtoonView !== view ||
+                !view.isAttachedToWindow || view.tag != uri ||
+                activeMode != DisplayMode.WEBTOON
+            ) {
                 bmp?.recycle()
                 return@launch
             }
@@ -543,11 +579,24 @@ class ReaderActivity : AppCompatActivity() {
                 BalloonDetector.detect(contentResolver, uri, pt.x + off.x, pt.y + off.y, fullW, fullH)
             }
             if (det != null && det.rect != currentRect) {
-                val bmp = withContext(Dispatchers.IO) {
-                    BalloonDetector.shapedCrop(contentResolver, uri, det)
+                val bmp = try {
+                    withContext(Dispatchers.IO) {
+                        val b = BalloonDetector.shapedCrop(contentResolver, uri, det)
+                        if (!isActive) {
+                            b?.recycle()
+                            return@withContext null
+                        }
+                        b
+                    }
+                } catch (e: CancellationException) {
+                    det.mask.recycle()
+                    throw e
                 }
                 if (bmp != null) {
-                    if (activePageUri == uri && activePageView === view && activeMode != DisplayMode.WEBTOON) {
+                    if (activePageUri == uri && activePageView === view &&
+                        view.isAttachedToWindow && view.tag == uri && view.isReady &&
+                        activeMode != DisplayMode.WEBTOON
+                    ) {
                         activeBalloonRect = det.rect
                         showPagedBalloon(view, det.rect, off, bmp)
                     } else {
@@ -555,6 +604,8 @@ class ReaderActivity : AppCompatActivity() {
                     }
                     return@launch
                 }
+            } else {
+                det?.mask?.recycle()
             }
             hideBalloon()
         }
@@ -588,11 +639,24 @@ class ReaderActivity : AppCompatActivity() {
                 BalloonDetector.detect(contentResolver, uri, srcX, srcY, srcW, srcH)
             }
             if (det != null && det.rect != currentRect) {
-                val bmp = withContext(Dispatchers.IO) {
-                    BalloonDetector.shapedCrop(contentResolver, uri, det)
+                val bmp = try {
+                    withContext(Dispatchers.IO) {
+                        val b = BalloonDetector.shapedCrop(contentResolver, uri, det)
+                        if (!isActive) {
+                            b?.recycle()
+                            return@withContext null
+                        }
+                        b
+                    }
+                } catch (e: CancellationException) {
+                    det.mask.recycle()
+                    throw e
                 }
                 if (bmp != null) {
-                    if (activePageUri == uri && activeWebtoonView === view && activeMode == DisplayMode.WEBTOON) {
+                    if (activePageUri == uri && activeWebtoonView === view &&
+                        view.isAttachedToWindow && view.tag == uri &&
+                        activeMode == DisplayMode.WEBTOON
+                    ) {
                         activeBalloonRect = det.rect
                         showWebtoonBalloon(view, det.rect, srcW, srcH, bmp)
                     } else {
@@ -600,6 +664,8 @@ class ReaderActivity : AppCompatActivity() {
                     }
                     return@launch
                 }
+            } else {
+                det?.mask?.recycle()
             }
             hideBalloon()
         }
@@ -752,17 +818,27 @@ class ReaderActivity : AppCompatActivity() {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
-                    goToPage(currentPageIndex() + 1)
+                    stepByVolume(1)
                     return true
                 }
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
-                    goToPage(currentPageIndex() - 1)
+                    stepByVolume(-1)
                     return true
                 }
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun stepByVolume(delta: Int) {
+        if (activeMode == DisplayMode.DOUBLE && spreads.isNotEmpty()) {
+            val curSpread = Spreads.spreadIndexOf(currentPageIndex(), spreads)
+            val nextSpread = (curSpread + delta).coerceIn(0, spreads.lastIndex)
+            goToPage(Spreads.firstPageOf(nextSpread, spreads))
+        } else {
+            goToPage(currentPageIndex() + delta)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -796,8 +872,10 @@ class ReaderActivity : AppCompatActivity() {
         previewImage.setImageDrawable(null)
         previewBmp?.recycle()
         previewBmp = null
+        balloonImage.setImageDrawable(null)
         balloonBmp?.recycle()
         balloonBmp = null
+        CropBorders.clear()
     }
 
     private fun toggleChrome() = setChromeVisible(!chromeVisible)
@@ -954,7 +1032,10 @@ class ReaderActivity : AppCompatActivity() {
         sw.isChecked = getter(this)
         sw.setOnCheckedChangeListener { _, checked ->
             setter(this, checked)
-            onDisplayModeChanged()
+            // Em modo webtoon, crop/página dupla/deslocar não mudam o layout atual.
+            if (id == R.id.switchWebtoon || activeMode != DisplayMode.WEBTOON) {
+                onDisplayModeChanged()
+            }
         }
     }
 
@@ -983,7 +1064,7 @@ class ReaderActivity : AppCompatActivity() {
                 val isWide = ensurePageIsWide()
                 loading.visibility = View.GONE
                 if (resolveDisplayMode() == DisplayMode.DOUBLE) {
-                    bindResolvedMode(DisplayMode.DOUBLE, clamped, isWide)
+                    bindResolvedMode(DisplayMode.DOUBLE, Recents.clampPage(currentPage, pages.size), isWide)
                 }
             }
             return
@@ -1098,7 +1179,12 @@ class ReaderActivity : AppCompatActivity() {
         val targetSize = dp(160)
         previewJob = lifecycleScope.launch {
             val bmp = withContext(Dispatchers.IO) {
-                decodeSampledBitmap(uri, targetSize)
+                val b = decodeSampledBitmap(uri, targetSize)
+                if (!isActive) {
+                    b?.recycle()
+                    return@withContext null
+                }
+                b
             }
             if (!isActive || !isDraggingSlider) {
                 bmp?.recycle()

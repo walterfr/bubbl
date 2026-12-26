@@ -116,20 +116,40 @@ class MainActivity : AppCompatActivity() {
     private fun refreshRecents() {
         val items = ReadingStore.all(this)
         recentSection.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-        recentAdapter.submit(items, coverBitmaps)
         coverJob?.cancel()
-        if (items.isEmpty()) return
+        if (items.isEmpty()) {
+            coverBitmaps.clear()
+            recentAdapter.submit(items, coverBitmaps)
+            return
+        }
+        val activeKeys = items.map { it.key }.toSet()
+        coverBitmaps.keys.retainAll(activeKeys)
+        recentAdapter.submit(items, coverBitmaps)
+
+        val missing = items.filter { coverBitmaps[it.key] == null }
+        if (missing.isEmpty()) return
         coverJob = lifecycleScope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                items.associate { e ->
+                missing.associate { e ->
                     val f = CoverStore.fileFor(this@MainActivity, e.key)
                     e.key to if (f.isFile) BitmapFactory.decodeFile(f.path) else null
                 }
             }
-            coverBitmaps.clear()
-            coverBitmaps.putAll(loaded)
+            for ((k, bmp) in loaded) {
+                if (bmp != null) coverBitmaps[k] = bmp
+            }
             recentAdapter.submit(items, coverBitmaps)
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        coverJob?.cancel()
+        coverJob = null
+        recentList.adapter = null
+        val old = coverBitmaps.values.toList()
+        coverBitmaps.clear()
+        old.forEach { it?.recycle() }
     }
 
     /** Remove com "Desfazer"; só solta a permissão do Uri se não desfizer. */

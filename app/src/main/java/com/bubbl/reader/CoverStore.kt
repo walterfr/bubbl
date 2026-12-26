@@ -16,6 +16,7 @@ object CoverStore {
 
     private const val DIR = "covers"
     private const val TARGET_WIDTH = 240
+    private const val MAX_HEIGHT = 480
     private const val JPEG_QUALITY = 85
 
     fun fileFor(ctx: Context, key: String): File =
@@ -38,7 +39,7 @@ object CoverStore {
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
 
             val opts = BitmapFactory.Options().apply {
-                inSampleSize = computeInSampleSize(bounds.outWidth, TARGET_WIDTH)
+                inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, TARGET_WIDTH, MAX_HEIGHT)
             }
             val decoded = ctx.contentResolver.openInputStream(firstPage)?.use {
                 BitmapFactory.decodeStream(it, null, opts)
@@ -47,9 +48,14 @@ object CoverStore {
             var finalBmp: Bitmap = decoded
             val tmp = File(out.parentFile, "${out.name}.tmp")
             try {
-                if (decoded.width > TARGET_WIDTH) {
-                    val h = scaledHeight(decoded.width, decoded.height, TARGET_WIDTH)
-                    finalBmp = Bitmap.createScaledBitmap(decoded, TARGET_WIDTH, h, true)
+                if (decoded.width > TARGET_WIDTH || decoded.height > MAX_HEIGHT) {
+                    val scale = minOf(
+                        TARGET_WIDTH.toFloat() / decoded.width,
+                        MAX_HEIGHT.toFloat() / decoded.height
+                    ).coerceAtMost(1f)
+                    val w = (decoded.width * scale).toInt().coerceAtLeast(1)
+                    val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+                    finalBmp = Bitmap.createScaledBitmap(decoded, w, h, true)
                 }
                 FileOutputStream(tmp).use { fos ->
                     finalBmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, fos)
@@ -84,6 +90,20 @@ object CoverStore {
         if (srcWidth <= 0 || targetWidth <= 0) return 1
         var sample = 1
         while (srcWidth / (sample * 2) >= targetWidth) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    internal fun computeInSampleSize(
+        srcWidth: Int,
+        srcHeight: Int,
+        targetWidth: Int,
+        maxHeight: Int
+    ): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || targetWidth <= 0 || maxHeight <= 0) return 1
+        var sample = 1
+        while (srcWidth / (sample * 2) >= targetWidth || srcHeight / (sample * 2) >= maxHeight) {
             sample *= 2
         }
         return sample

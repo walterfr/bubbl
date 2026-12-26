@@ -40,12 +40,14 @@ object CropBorders {
         return Point(r.left, r.top)
     }
 
-    /** Cópia do retângulo completo de recorte em pixels originais, ou `null` se não houver. */
-    fun rectFor(uri: Uri): Rect? = cache[uri.toString()]?.let(::Rect)
-
     internal fun putCrop(uri: Uri, rect: Rect?) {
         val key = uri.toString()
         if (rect == null) cache.remove(key) else cache[key] = Rect(rect)
+    }
+
+    /** Limpa o cache de recortes ao trocar/fechar o livro. */
+    internal fun clear() {
+        cache.clear()
     }
 
     /**

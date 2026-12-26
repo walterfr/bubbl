@@ -5,6 +5,25 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Adicionado
+- **Capas e progresso na Home ("Continuar lendo")**: miniaturas JPEG da página
+  0 (`CoverStore`), barra de progresso linear e grade de 3 colunas em tablets
+  (`sw600dp`).
+- **Metadados `ComicInfo.xml`**: leitura de série, número, volume e título em
+  CBZ/CBR/CB7/CBT (persistidos em `.title` no cache).
+- **Chrome auto-ocultável e painel de ajustes**: barras superior/inferior somem
+  após 2,5 s e alternam com toque fora de balões; `BottomSheetDialog` Material 3
+  reúne direção, brilho, dimmer noturno, tela ligada e modos de exibição.
+- **Prévia no slider**: miniatura flutuante decodificada em background ao
+  arrastar a barra de página.
+- **Brilho independente, dimmer noturno e manter tela ligada** (`ReaderPrefs`).
+- **Página dupla (paisagem) com deslocamento de capa (`Spread Shift`)**
+  (`Spreads`, `item_spread.xml`), respeitando LTR/RTL automaticamente.
+- **Corte automático de bordas (`CropBorders` + `CroppingRegionDecoder`)**:
+  remove margens brancas ou pretas mantendo alinhamento do zoom no balão.
+- **Modo Webtoon (`WebtoonAdapter`)**: rolagem vertical contínua com zoom no
+  balão mapeado para as coordenadas originais.
+
 ## [0.2.4] - 2026-12-25
 
 ### Adicionado

@@ -1,0 +1,6 @@
+• Fixed: border cropping now crops, and zoom hits the right balloon
+• Fixed: controls reachable on full-bleed pages
+• Swiping with an open balloon turns the page
+• Double page without the gap in the middle
+• Webtoon returns to the exact spot where you stopped
+• Clear message for corrupt files and accessibility improvements

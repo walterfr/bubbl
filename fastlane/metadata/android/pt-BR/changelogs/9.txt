@@ -1,0 +1,6 @@
+• Corrigido: "Cortar bordas" agora corta e o zoom acerta o balão
+• Corrigido: controles acessíveis em páginas sem margem
+• Deslizar com um balão aberto troca de página
+• Página dupla sem vão no meio
+• Webtoon volta ao ponto exato onde você parou
+• Mensagem clara para arquivo corrompido e melhorias de acessibilidade

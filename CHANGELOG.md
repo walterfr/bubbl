@@ -5,6 +5,29 @@ versionamento [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.3.2] - 2026-12-27
+
+### Adicionado
+- Deslizar com um balão aberto fecha o balão e troca de página.
+- Webtoon guarda também a posição dentro da página, ao girar e ao reabrir.
+- Dica na Home de que segurar um recente o remove da lista.
+
+### Alterado
+- Página dupla: as duas páginas encostam na lombada, sem vão no meio.
+- Painel de ajustes abre inteiro em paisagem; brilho automático mostra o
+  controle desativado; "Deslocar página dupla" virou "Página dupla: capa sozinha".
+
+### Corrigido
+- "Cortar bordas" não cortava páginas que cabem na tela, e o toque no balão
+  errava o alvo.
+- Em páginas sem margem, tocar no fundo ou fora da página ampliava um pedaço do
+  cenário e não havia como abrir os controles.
+- Arquivo corrompido mostrava erro técnico em inglês.
+- Ícones da barra de status ilegíveis com o sistema no tema claro.
+- Acessibilidade: slider informa a página certa em direita→esquerda, páginas e
+  botão Voltar têm descrição, botões do leitor com 48 dp e controles que não
+  somem com leitor de tela ativo.
+
 ## [0.3.1] - 2026-12-26
 
 ### Adicionado

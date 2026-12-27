@@ -114,6 +114,7 @@ Rodar os testes:
 
 - [x] Zoom no balão: **toque único** isola o balão (flood-fill) e infla ~2x no seu formato; **toque duplo** dá o zoom normal do documento.
 - [x] Detecção em cascata: flood-fill local → contornos OpenCV → flood-fill global.
+- [ ] Tocar no fundo da página às vezes amplia outro elemento (rosto, objeto, cenário) em vez de mostrar os controles.
 - [ ] Detecção robusta de balão (modelo ML) para os casos que a heurística erra.
 - [x] Direção de leitura direita→esquerda (mangá), por livro.
 - [x] Continuar de onde parou + histórico de recentes ("Continuar lendo").

@@ -28,11 +28,11 @@ gravado pelo reader, lido pela Home ("Continuar lendo") e pelo reader.
 | [`PageLoader.kt`](../app/src/main/java/com/bubbl/reader/PageLoader.kt) | Converte qualquer entrada numa lista ordenada de `Uri` de página. Funções `suspend`, canceláveis, com callback de progresso. |
 | [`BookHolder.kt`](../app/src/main/java/com/bubbl/reader/BookHolder.kt) | Singleton que passa as páginas (e o Uri de origem delas) entre Activities sem estourar o tamanho do Intent. |
 | [`ReadingStore.kt`](../app/src/main/java/com/bubbl/reader/ReadingStore.kt) | Persistência por livro (chave = Uri de origem): pasta, título, última página, total, direção e último acesso. SharedPreferences + JSON (`org.json`). |
-| [`Recents.kt`](../app/src/main/java/com/bubbl/reader/Recents.kt) | Lógica pura (testada em JVM): ordenar/deduplicar/limitar recentes a 10, mapear página ↔ slider em LTR/RTL e calcular o enquadramento (`BalloonLayout`) do balão ampliado dentro das bordas da tela. |
+| [`Recents.kt`](../app/src/main/java/com/bubbl/reader/Recents.kt) | Lógica pura (testada em JVM): ordenar/deduplicar/limitar recentes a 10, mapear página ↔ slider e calcular o enquadramento (`BalloonLayout`) do balão ampliado dentro das bordas da tela. |
 | [`CoverStore.kt`](../app/src/main/java/com/bubbl/reader/CoverStore.kt) | Miniaturas JPEG das capas em `filesDir/covers/<sha1>.jpg`, com `inSampleSize` limitado em largura e altura. |
 | [`ComicInfo.kt`](../app/src/main/java/com/bubbl/reader/ComicInfo.kt) | Parser XML seguro de `ComicInfo.xml` (`Series`, `Number`, `Volume`, `Title`) para exibir o título real do quadrinho. |
 | [`ReaderPrefs.kt`](../app/src/main/java/com/bubbl/reader/ReaderPrefs.kt) | Preferências globais do leitor (`SharedPreferences "reader_prefs"`): brilho, dimmer, tela ligada, crop, página dupla, spread shift e webtoon. |
-| [`CropBorders.kt`](../app/src/main/java/com/bubbl/reader/CropBorders.kt) / [`CroppingRegionDecoder.kt`](../app/src/main/java/com/bubbl/reader/CroppingRegionDecoder.kt) | Detecção pura de margens brancas/pretas e decoder SSIV que aplica recorte mantendo o cache de offset para mapear toques em balões. |
+| [`CropBorders.kt`](../app/src/main/java/com/bubbl/reader/CropBorders.kt) / [`CroppingRegionDecoder.kt`](../app/src/main/java/com/bubbl/reader/CroppingRegionDecoder.kt) | Detecção pura de margens brancas/pretas e decoders SSIV (por região e de bitmap inteiro, usado quando a página cabe na tela) que aplicam o recorte mantendo o cache de offset para mapear toques em balões. |
 | [`Spreads.kt`](../app/src/main/java/com/bubbl/reader/Spreads.kt) | Agrupamento puro de páginas em spreads duplos (respeita páginas largas e deslocamento de capa) e mapeamento página ↔ spread. |
 | [`WebtoonAdapter.kt`](../app/src/main/java/com/bubbl/reader/WebtoonAdapter.kt) | Adapter vertical para modo webtoon com decodificação em `Dispatchers.IO`, limite de textura e mapeamento linear de toque. |
 | [`ReaderActivity.kt`](../app/src/main/java/com/bubbl/reader/ReaderActivity.kt) | Modos página única / dupla (paisagem) / webtoon, crop opcional, chrome auto-oculto com `BottomSheet` de ajustes, prévia no slider, brilho/dimmer, botões de volume e zoom no balão em todos os modos. |
@@ -88,8 +88,8 @@ abertura espera a anterior parar antes de reusar o `noBackupFilesDir/book`.
 
 O botão do chrome superior alterna LTR/RTL e salva por livro. Em RTL,
 `ViewPager2.layoutDirection = RTL` (o deslize "avança" para a esquerda) e o
-slider inverte o mapeamento valor ↔ página (`PageSlider`): a página 1 fica na
-ponta direita. O contador "x / N" sempre mostra o número real da página.
+slider recebe o mesmo `layoutDirection`: a página 1 fica na ponta direita, e o
+valor continua sendo o número real da página. O contador "x / N" sempre mostra o número real da página.
 
 ## Zoom no balão (o recurso central)
 
@@ -117,6 +117,9 @@ Toque numa página em `ReaderActivity`:
       cinza uniforme antes do flood-fill local;
    5. **flood-fill global** — sem limite de raio.
 
+   Região que alcança o raio de busca ou vai de uma borda da página à oposta
+   (`spansPage`) é fundo, não balão. Toque fora da imagem nem entra na detecção.
+
    A silhueta sai de um flood-fill **restrito ao bbox** encontrado
    (`regionMask` ou `regionMaskFromLum` no caso de retícula), preenchendo
    buracos internos (`fillInteriorHoles`, para que letras grossas/kanji não
@@ -128,7 +131,7 @@ Toque numa página em `ReaderActivity`:
    **infla ~2x no lugar** com clampeamento nas bordas da tela (`BalloonLayout`),
    com a página levemente escurecida atrás. Tocar em outro balão com o overlay
    aberto já salta direto para ele; tocar fora ou dentro do balão ampliado fecha.
-4. Não achou balão: o toque único não faz nada.
+4. Não achou balão: o toque único mostra/oculta os controles.
 
 **Toque único** só amplia balão; **toque duplo** dá o zoom normal do documento
 (`SubsamplingScaleImageView`) — separados de propósito, pra não confundir. O
@@ -136,7 +139,8 @@ Toque numa página em `ReaderActivity`:
 
 > A detecção é heurística (flood-fill + contornos OpenCV), boa em balão de
 > interior uniforme com contorno fechado. Balão colorido/aberto/invertido pode
-> não isolar → o toque não faz nada. Upgrade: modelo ML de detecção de balão.
+> não isolar → o toque só alterna os controles. Outra forma fechada (rosto, objeto) pode
+> ser ampliada por engano. Upgrade: modelo ML de detecção de balão.
 
 ## Limitações conhecidas
 

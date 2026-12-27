@@ -40,6 +40,8 @@ object CropBorders {
         return Point(r.left, r.top)
     }
 
+    internal fun cropFor(uri: Uri): Rect? = cache[uri.toString()]
+
     internal fun putCrop(uri: Uri, rect: Rect?) {
         val key = uri.toString()
         if (rect == null) cache.remove(key) else cache[key] = Rect(rect)

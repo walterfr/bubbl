@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Point
 import android.graphics.Rect
 import android.net.Uri
+import com.davemorrissey.labs.subscaleview.decoder.ImageDecoder
 import com.davemorrissey.labs.subscaleview.decoder.ImageRegionDecoder
+import com.davemorrissey.labs.subscaleview.decoder.SkiaImageDecoder
 import com.davemorrissey.labs.subscaleview.decoder.SkiaImageRegionDecoder
 
 /**
@@ -17,8 +19,7 @@ import com.davemorrissey.labs.subscaleview.decoder.SkiaImageRegionDecoder
  * conteúdo, escala para a resolução original e registra no cache de [CropBorders].
  * Cada chamada a [decodeRegion] desloca o retângulo pedido pela origem do recorte.
  *
- * Uso:
- * `ssiv.setRegionDecoderFactory(CompatDecoderFactory(CroppingRegionDecoder::class.java))`
+ * Usar sempre junto com [CroppingImageDecoder].
  */
 class CroppingRegionDecoder @JvmOverloads constructor(
     bitmapConfig: Bitmap.Config? = null
@@ -106,5 +107,20 @@ class CroppingRegionDecoder @JvmOverloads constructor(
         return context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, opts)
         }
+    }
+}
+
+/**
+ * Página que cabe na tela sem reduzir: o SSIV descarta o decoder de região e carrega o
+ * bitmap inteiro por aqui. Aplica o mesmo recorte, já calculado pelo [CroppingRegionDecoder];
+ * sem isso a página aparece inteira e o toque no balão erra pelo deslocamento do recorte.
+ */
+class CroppingImageDecoder : ImageDecoder {
+    override fun decode(context: Context, uri: Uri): Bitmap {
+        val full = SkiaImageDecoder().decode(context, uri)
+        val r = CropBorders.cropFor(uri) ?: return full
+        val cropped = Bitmap.createBitmap(full, r.left, r.top, r.width(), r.height())
+        if (cropped !== full) full.recycle()
+        return cropped
     }
 }

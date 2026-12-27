@@ -13,7 +13,7 @@ Bubbl. is a comic and manga reader for Android. Tap a speech balloon and it grow
 - **Continue reading:** covers, progress and your last page
 - **Night dimmer**, separate brightness and keep-screen-on
 
-Balloon detection is heuristic. It works best on balloons with a closed outline, and may miss open or colored ones.
+Balloon detection is heuristic. It works best on balloons with a closed outline, may miss open or colored ones, and sometimes zooms another closed shape, like a face or an object.
 
 ## Install
 

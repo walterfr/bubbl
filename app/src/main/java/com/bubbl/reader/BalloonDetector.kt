@@ -48,6 +48,7 @@ object BalloonDetector {
     private const val LOCAL_SEARCH_RADIUS_FACTOR = 0.5f // raio local em torno do toque
 
     private const val MASK_MIN_FILL = 0.20f // abaixo disso a silhueta é o bbox inteiro
+    private const val EDGE = 3 // px (escala reduzida) de folga p/ considerar encostado na borda
     private const val DILATE = 3  // px (escala reduzida) p/ englobar o contorno do balão
 
     /** Bounding box puro (sem android.graphics, p/ ser testável em JVM). */
@@ -65,6 +66,8 @@ object BalloonDetector {
         srcX: Float, srcY: Float, srcW: Int, srcH: Int
     ): Detection? {
         if (srcW <= 0 || srcH <= 0) return null
+        // faixa preta em volta da página: não é toque na imagem
+        if (srcX < 0f || srcY < 0f || srcX >= srcW || srcY >= srcH) return null
         val small = decodeScaled(resolver, uri) ?: return null
         try {
             val w = small.width; val h = small.height
@@ -86,6 +89,7 @@ object BalloonDetector {
                 }
                 ?: floodFillBounds(px, w, h, sx, sy, TOL, MAX_FILL_FRAC, MIN_FILL_RATIO)
                 ?: return null
+            if (spansPage(box, w, h)) return null
             // silhueta do balão dentro do bbox, qualquer que seja o detector que achou
             val seen = usedMeanLum?.let { regionMaskFromLum(it, w, h, sx, sy, TONE_TOL, box) }
                 ?: regionMask(px, w, h, sx, sy, TOL, box)
@@ -257,6 +261,10 @@ object BalloonDetector {
 
     // --- lógica pura, testável ---
 
+    /** Região que vai de uma borda da página à oposta é fundo (céu, chão, margem), não balão. */
+    internal fun spansPage(b: Bounds, w: Int, h: Int): Boolean =
+        (b.left <= EDGE && b.right >= w - EDGE) || (b.top <= EDGE && b.bottom >= h - EDGE)
+
     /**
      * Busca o balão dentro de um raio local em torno do toque para evitar que um
      * fundo uniforme ou uma área grande do quadro seja aceita como balão.
@@ -296,7 +304,9 @@ object BalloonDetector {
             if (count > limit) return null
 
             val dxBase = x - sx; val dyBase = y - sy
-            if (dxBase * dxBase + dyBase * dyBase > maxRadius * maxRadius) continue
+            // encostou no raio: a região continua além dele (fundo) e sairia cortada; o balão
+            // largo de verdade é achado inteiro adiante, pelo flood fill global
+            if (dxBase * dxBase + dyBase * dyBase > (maxRadius - 1) * (maxRadius - 1)) return null
 
             if (x > 0)     sp = tryPushLocal(px, seen, stack, sp, idx - 1, base, tol, sx, sy, maxRadius, w)
             if (x < w - 1) sp = tryPushLocal(px, seen, stack, sp, idx + 1, base, tol, sx, sy, maxRadius, w)
@@ -408,6 +418,8 @@ object BalloonDetector {
         while (sp > 0) {
             val idx = stack[--sp]
             val cx = idx % cols; val cy = idx / cols
+            val rx = cx - seedCx; val ry = cy - seedCy
+            if (rx * rx + ry * ry > (maxRadiusCells - 1) * (maxRadiusCells - 1)) return null
             if (minCx > cx) minCx = cx
             if (maxCx < cx) maxCx = cx
             if (minCy > cy) minCy = cy
@@ -524,6 +536,8 @@ object BalloonDetector {
         while (sp > 0) {
             val idx = stack[--sp]
             val x = idx % w; val y = idx / w
+            val rx = x - sx; val ry = y - sy
+            if (rx * rx + ry * ry > (maxRadius - 1) * (maxRadius - 1)) return null
             if (minX > x) minX = x
             if (maxX < x) maxX = x
             if (minY > y) minY = y

@@ -26,10 +26,11 @@
     <string name="opening_count">Abrindo… %1$d páginas</string>
     <string name="cancel">Cancelar</string>
     <string name="no_pages">Nenhuma página encontrada</string>
-    <string name="open_failed">Falha ao abrir</string>
+    <string name="open_failed">Não foi possível abrir. O arquivo pode estar corrompido ou incompleto</string>
 
     <!-- Home: continuar lendo -->
     <string name="recent_header">Continuar lendo</string>
+    <string name="recent_hint">Toque para abrir, segure para remover</string>
     <string name="recent_progress">Página %1$d de %2$d</string>
     <string name="recent_removed">“%1$s” removido da lista</string>
     <string name="recent_unavailable">Não foi possível abrir. O arquivo pode ter sido movido ou apagado, ou o acesso expirou. Remover da lista?</string>

@@ -11,7 +11,9 @@ data class BookEntry(
     val page: Int,
     val total: Int,
     val rtl: Boolean,
-    val lastOpened: Long
+    val lastOpened: Long,
+    /** Webtoon: fração (0..1) da página já rolada além do topo. */
+    val offset: Float = 0f
 )
 
 /** Regras da lista de recentes: mais recente primeiro, sem chave repetida, no máximo [MAX]. */
@@ -50,7 +52,8 @@ object Recents {
         page = clampPage(existing?.page ?: 0, total),
         total = total,
         rtl = existing?.rtl ?: false,
-        lastOpened = now
+        lastOpened = now,
+        offset = if (existing != null && existing.page < total) existing.offset else 0f
     )
 
     /** Página válida (0-based) para um livro de [total] páginas. */
@@ -60,20 +63,14 @@ object Recents {
 
 /**
  * Mapeamento índice de página (0-based) ↔ valor do slider (1..total).
- * Em RTL o slider é invertido: a página 1 fica na ponta direita, então arrastar
- * para a direita volta páginas — coerente com o ViewPager2 em RTL.
+ * O valor é sempre o número real da página; em RTL quem espelha é o próprio Slider
+ * (`layoutDirection`), então preenchimento e leitor de tela também ficam certos.
  */
 object PageSlider {
 
-    fun valueFor(index: Int, total: Int, rtl: Boolean): Float {
-        val i = Recents.clampPage(index, total)
-        return (if (rtl) total - i else i + 1).toFloat()
-    }
+    fun valueFor(index: Int, total: Int): Float = (Recents.clampPage(index, total) + 1).toFloat()
 
-    fun indexFor(value: Float, total: Int, rtl: Boolean): Int {
-        val v = Math.round(value)
-        return Recents.clampPage(if (rtl) total - v else v - 1, total)
-    }
+    fun indexFor(value: Float, total: Int): Int = Recents.clampPage(Math.round(value) - 1, total)
 }
 
 /** Posição, escala e deslocamento p/ manter o balão inflado dentro da tela. */

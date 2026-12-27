@@ -10,7 +10,7 @@
     <string name="settings_display_section">Exibição</string>
     <string name="settings_crop_borders">Cortar bordas</string>
     <string name="settings_double_page">Página dupla (paisagem)</string>
-    <string name="settings_spread_shift">Deslocar página dupla</string>
+    <string name="settings_spread_shift">Página dupla: capa sozinha</string>
     <string name="settings_webtoon">Modo webtoon</string>
     <string name="page_preview_desc">Pré-visualização da página</string>
 </resources>

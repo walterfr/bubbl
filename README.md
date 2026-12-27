@@ -17,7 +17,9 @@
 
 ## O que é
 
-Bubbl. abre arquivos de quadrinho/mangá e deixa a leitura fluida numa ideia central: **um toque na página dá zoom automático ancorado no ponto tocado** — o balão de diálogo que você quer ler. Toca de novo, volta pro enquadramento da página. Sem menus, sem pinça.
+Bubbl. abre arquivos de quadrinho/mangá e deixa a leitura fluida numa ideia central: **um toque no balão de diálogo amplia só ele, no lugar e no próprio formato**. Toca de novo, ele volta pra página. Pinça e toque duplo continuam lá para o zoom comum.
+
+A detecção é heurística: acerta melhor balões de contorno fechado, pode perder balões abertos e às vezes amplia outra forma fechada, como um rosto ou um objeto.
 
 ## Instalação
 
@@ -29,7 +31,7 @@ Depois de instalado, o Bubbl. aparece no **"Abrir com…"** de gerenciadores de 
 
 ## Recursos
 
-- **Zoom no toque** ancorado no ponto (o balão), com animação suave.
+- **Zoom no balão** com um toque, ancorado onde ele está, com animação suave.
 - **Tiling de imagens grandes** — páginas de mangá em alta resolução sem estourar memória.
 - **Leitura imersiva** — barras de sistema escondidas, chrome auto-ocultável com painel de ajustes (`BottomSheet`), prévia ao arrastar o slider, brilho independente, dimmer noturno e tela sempre ligada.
 - **Modos de exibição** — página única, página dupla automática em paisagem (com deslocamento de capa), corte automático de bordas e modo webtoon (rolagem vertical contínua).
@@ -63,7 +65,7 @@ Tudo é convertido numa **lista única de páginas** (`Uri`), então o visualiza
 | **Toque duplo** | Zoom normal do documento |
 | **Pinça** | Zoom livre |
 | **Arrastar** | Pan (quando com zoom) |
-| **Deslizar horizontal / vertical** | Trocar de página (ou rolar no modo webtoon) |
+| **Deslizar horizontal / vertical** | Trocar de página, mesmo com um balão aberto (ou rolar no modo webtoon) |
 | **Botões de volume** | Avançar/voltar página (ou spread em página dupla) |
 | **Slider inferior** | Pular para qualquer página com prévia em miniatura (invertido em direita→esquerda) |
 | **Botão de ajustes** (topo do leitor) | Direção, brilho, dimmer noturno, tela ligada, corte de bordas, página dupla e modo webtoon |
@@ -102,7 +104,7 @@ Rodar os testes:
 - [SubsamplingScaleImageView](https://github.com/davemorrissey/subsampling-scale-image-view) — pan/zoom + tiling
 - [OpenCV](https://opencv.org/) — contornos na detecção de balão
 - ViewPager2 · Coroutines · DocumentFile
-- `PdfRenderer` (nativo) · junrar (CBR)
+- `PdfRenderer` (nativo) · libarchive (CBR, CB7, CBT)
 
 ## Roadmap
 

@@ -127,6 +127,13 @@
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/recent_hint"
+                    android:textColor="@color/on_surface_muted"
+                    android:textSize="12sp" />
+
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/recentList"
                     android:layout_width="match_parent"

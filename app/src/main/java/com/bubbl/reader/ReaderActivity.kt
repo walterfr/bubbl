@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
@@ -37,7 +38,9 @@ import androidx.viewpager2.widget.ViewPager2
 import com.davemorrissey.labs.subscaleview.ImageSource
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.davemorrissey.labs.subscaleview.decoder.CompatDecoderFactory
+import com.davemorrissey.labs.subscaleview.decoder.SkiaImageDecoder
 import com.davemorrissey.labs.subscaleview.decoder.SkiaImageRegionDecoder
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
@@ -49,6 +52,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 class ReaderActivity : AppCompatActivity() {
 
@@ -94,9 +98,12 @@ class ReaderActivity : AppCompatActivity() {
 
         private fun bindPagedView(
             view: SubsamplingScaleImageView,
-            uri: Uri,
+            pages: List<Uri>,
+            index: Int,
             cropBorders: Boolean
         ) {
+            val uri = pages[index]
+            val total = pages.size
             view.recycle()
             view.tag = uri
             view.setRegionDecoderFactory(
@@ -105,6 +112,13 @@ class ReaderActivity : AppCompatActivity() {
                     else SkiaImageRegionDecoder::class.java
                 )
             )
+            view.setBitmapDecoderFactory(
+                CompatDecoderFactory(
+                    if (cropBorders) CroppingImageDecoder::class.java
+                    else SkiaImageDecoder::class.java
+                )
+            )
+            view.contentDescription = view.context.getString(R.string.recent_progress, index + 1, total)
             view.setImage(ImageSource.uri(uri))
         }
     }
@@ -153,6 +167,8 @@ class ReaderActivity : AppCompatActivity() {
     private var modeJob: Job? = null
     private var isBindingMode = false
     private var isProgrammaticWebtoonScroll = false
+    /** Fração da página a restaurar assim que a imagem dela carregar; null = nada pendente. */
+    private var pendingWebtoonOffset: Float? = null
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -170,6 +186,7 @@ class ReaderActivity : AppCompatActivity() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
                     isProgrammaticWebtoonScroll = false
+                    pendingWebtoonOffset = null
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
                     clearActiveBalloonTarget()
                     if (chromeVisible) scheduleAutoHide()
@@ -209,6 +226,15 @@ class ReaderActivity : AppCompatActivity() {
                 override fun onDown(e: MotionEvent): Boolean = true
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                     onOverlayTap(e.x, e.y)
+                    return true
+                }
+
+                // deslizar com o balão aberto: fecha e, nos modos paginados, troca de página
+                override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                    hideBalloon()
+                    if (activeMode != DisplayMode.WEBTOON && abs(vx) > abs(vy)) {
+                        stepPage(if ((vx < 0) != rtl) 1 else -1, smooth = true)
+                    }
                     return true
                 }
             })
@@ -271,6 +297,7 @@ class ReaderActivity : AppCompatActivity() {
         setTitleText(BookHolder.title.ifEmpty { entry?.title.orEmpty() })
         val start = Recents.clampPage(entry?.page ?: 0, pages.size)
         currentPage = start
+        pendingWebtoonOffset = entry?.offset
         rtl = entry?.rtl ?: false
         // direção antes do adapter: o ViewPager2 já nasce no sentido certo
         pager.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
@@ -284,15 +311,16 @@ class ReaderActivity : AppCompatActivity() {
         if (pages.size < 2) {
             slider.visibility = View.GONE
         } else {
+            slider.setLabelFormatter { getString(R.string.recent_progress, it.toInt(), pages.size) }
             slider.valueFrom = 1f
             slider.valueTo = pages.size.toFloat()
-            slider.value = PageSlider.valueFor(start, pages.size, rtl)
+            slider.value = PageSlider.valueFor(start, pages.size)
             slider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
                 override fun onStartTrackingTouch(slider: Slider) {
                     isDraggingSlider = true
                     cancelAutoHide()
                     positionPreviewBox()
-                    loadSliderPreview(PageSlider.indexFor(slider.value, pages.size, rtl))
+                    loadSliderPreview(PageSlider.indexFor(slider.value, pages.size))
                 }
 
                 override fun onStopTrackingTouch(slider: Slider) {
@@ -303,7 +331,7 @@ class ReaderActivity : AppCompatActivity() {
             })
             slider.addOnChangeListener { _, value, fromUser ->
                 if (fromUser) {
-                    val target = PageSlider.indexFor(value, pages.size, rtl)
+                    val target = PageSlider.indexFor(value, pages.size)
                     goToPage(target, smooth = false, updateSlider = false)
                     if (isDraggingSlider) loadSliderPreview(target)
                 }
@@ -338,7 +366,7 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun updateChrome(position: Int) {
         label.text = getString(R.string.page_counter, position + 1, pages.size)
-        if (pages.size >= 2) slider.value = PageSlider.valueFor(position, pages.size, rtl)
+        if (pages.size >= 2) slider.value = PageSlider.valueFor(position, pages.size)
     }
 
     /** Alterna LTR/RTL (mangá), persistido por livro; mantém a página atual. */
@@ -354,6 +382,8 @@ class ReaderActivity : AppCompatActivity() {
             rv.scrollToPosition(pagerPos)
             rv.requestLayout()
         }
+        // a lombada muda de lado: recarrega o par para realinhar as páginas
+        if (activeMode == DisplayMode.DOUBLE) pager.adapter?.notifyDataSetChanged()
         updateChrome(current)
         updateDirectionButton()
         Toast.makeText(
@@ -366,6 +396,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun updateDirectionButton() {
         // o ícone aponta para a direita; em RTL é espelhado
         btnDirection.scaleX = if (rtl) -1f else 1f
+        slider.layoutDirection = if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         btnDirection.contentDescription =
             getString(if (rtl) R.string.direction_rtl else R.string.direction_ltr)
     }
@@ -383,9 +414,10 @@ class ReaderActivity : AppCompatActivity() {
         val page = Recents.clampPage(target, pages.size)
         if (overlay.visibility == View.VISIBLE) hideBalloon()
         currentPage = page
+        pendingWebtoonOffset = null
         label.text = getString(R.string.page_counter, page + 1, pages.size)
         if (updateSlider && pages.size >= 2) {
-            slider.value = PageSlider.valueFor(page, pages.size, rtl)
+            slider.value = PageSlider.valueFor(page, pages.size)
         }
         savePage(page)
 
@@ -408,7 +440,16 @@ class ReaderActivity : AppCompatActivity() {
     private fun savePage(position: Int = currentPageIndex()) {
         val k = key ?: return
         if (pages.isEmpty()) return
-        ReadingStore.savePage(this, k, position)
+        ReadingStore.savePage(this, k, position, webtoonOffset())
+    }
+
+    /** Quanto da primeira página visível já rolou (0..1); 0 fora do modo webtoon. */
+    private fun webtoonOffset(): Float {
+        pendingWebtoonOffset?.let { return it }
+        if (activeMode != DisplayMode.WEBTOON) return 0f
+        val lm = webtoonLayoutManager ?: return 0f
+        val v = lm.findViewByPosition(lm.findFirstVisibleItemPosition()) ?: return 0f
+        return if (v.height > 0) (-v.top.toFloat() / v.height).coerceIn(0f, 1f) else 0f
     }
 
     private fun setTitleText(t: String) {
@@ -818,12 +859,12 @@ class ReaderActivity : AppCompatActivity() {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
-                    stepByVolume(1)
+                    stepPage(1)
                     return true
                 }
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (overlay.visibility == View.VISIBLE) hideBalloon()
-                    stepByVolume(-1)
+                    stepPage(-1)
                     return true
                 }
             }
@@ -831,13 +872,13 @@ class ReaderActivity : AppCompatActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun stepByVolume(delta: Int) {
+    private fun stepPage(delta: Int, smooth: Boolean = false) {
         if (activeMode == DisplayMode.DOUBLE && spreads.isNotEmpty()) {
             val curSpread = Spreads.spreadIndexOf(currentPageIndex(), spreads)
             val nextSpread = (curSpread + delta).coerceIn(0, spreads.lastIndex)
-            goToPage(Spreads.firstPageOf(nextSpread, spreads))
+            goToPage(Spreads.firstPageOf(nextSpread, spreads), smooth)
         } else {
-            goToPage(currentPageIndex() + delta)
+            goToPage(currentPageIndex() + delta, smooth)
         }
     }
 
@@ -912,6 +953,8 @@ class ReaderActivity : AppCompatActivity() {
 
     private fun scheduleAutoHide() {
         cancelAutoHide()
+        // com leitor de tela os controles não podem sumir no meio da navegação
+        if (getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled) return
         hideChromeJob = lifecycleScope.launch {
             delay(CHROME_HIDE_DELAY_MS)
             if (!isDraggingSlider && settingsDialog?.isShowing != true) {
@@ -973,13 +1016,17 @@ class ReaderActivity : AppCompatActivity() {
         val currentBrightness = ReaderPrefs.brightness(this)
         val isAuto = currentBrightness < 0f
         switchAuto.isChecked = isAuto
-        sliderBrightness.isEnabled = !isAuto
+        fun enableBrightness(on: Boolean) {
+            sliderBrightness.isEnabled = on
+            sliderBrightness.alpha = if (on) 1f else 0.4f
+        }
+        enableBrightness(!isAuto)
         sliderBrightness.value = if (isAuto) 0.5f else currentBrightness.coerceIn(
             ReaderPrefs.MIN_BRIGHTNESS,
             ReaderPrefs.MAX_BRIGHTNESS
         )
         switchAuto.setOnCheckedChangeListener { _, checked ->
-            sliderBrightness.isEnabled = !checked
+            enableBrightness(!checked)
             val next = if (checked) ReaderPrefs.BRIGHTNESS_AUTO else sliderBrightness.value
             ReaderPrefs.setBrightness(this, next)
             applyDisplaySettings()
@@ -1018,6 +1065,9 @@ class ReaderActivity : AppCompatActivity() {
             if (chromeVisible) scheduleAutoHide()
         }
         settingsDialog = dialog
+        // em paisagem abriria recolhido, mostrando só a primeira opção
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         dialog.show()
         applyDisplaySettings()
     }
@@ -1053,6 +1103,7 @@ class ReaderActivity : AppCompatActivity() {
     private fun applyDisplayMode(targetPage: Int) {
         modeJob?.cancel()
         modeJob = null
+        pendingWebtoonOffset = webtoonOffset()
         hideBalloonImmediate()
         clearActiveBalloonTarget()
 
@@ -1088,7 +1139,15 @@ class ReaderActivity : AppCompatActivity() {
                 pager.visibility = View.GONE
                 releaseWebtoon()
                 webtoonList.visibility = View.VISIBLE
-                val adapter = WebtoonAdapter(pages, ::onWebtoonTap, lifecycleScope)
+                val adapter = WebtoonAdapter(pages, ::onWebtoonTap, lifecycleScope) { position, aspect ->
+                    val offset = pendingWebtoonOffset
+                    if (offset != null && position == currentPage) {
+                        pendingWebtoonOffset = null
+                        // largura lida agora: numa rotação, a do bind ainda era a antiga
+                        val height = webtoonList.width * aspect
+                        webtoonLayoutManager?.scrollToPositionWithOffset(position, -(offset * height).toInt())
+                    }
+                }
                 webtoonAdapter = adapter
                 webtoonList.adapter = adapter
                 isProgrammaticWebtoonScroll = true
@@ -1262,7 +1321,7 @@ class ReaderActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
-            bindPagedView(holder.image, pages[position], cropBorders)
+            bindPagedView(holder.image, pages, position, cropBorders)
         }
 
         override fun getItemCount() = pages.size
@@ -1296,10 +1355,13 @@ class ReaderActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val spread = spreads[position]
-            bindPagedView(holder.pageA, pages[spread[0]], cropBorders)
+            // o SSIV alinha pela proporção do padding: 1px no lado de fora encosta a página na lombada
+            holder.pageA.setPaddingRelative(if (spread.size > 1) 1 else 0, 0, 0, 0)
+            holder.pageB.setPaddingRelative(0, 0, 1, 0)
+            bindPagedView(holder.pageA, pages, spread[0], cropBorders)
             if (spread.size > 1) {
                 holder.pageB.visibility = View.VISIBLE
-                bindPagedView(holder.pageB, pages[spread[1]], cropBorders)
+                bindPagedView(holder.pageB, pages, spread[1], cropBorders)
             } else {
                 holder.pageB.recycle()
                 holder.pageB.tag = null

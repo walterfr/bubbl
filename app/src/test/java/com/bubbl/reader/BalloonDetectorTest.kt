@@ -41,6 +41,13 @@ class BalloonDetectorTest {
     }
 
     /** Imagem uniforme: região vaza p/ tudo (encosta nas 4 bordas) -> null. */
+    @Test fun regionSpanningThePageIsBackground() {
+        assertTrue(BalloonDetector.spansPage(BalloonDetector.Bounds(0, 10, 100, 60), 100, 200))
+        assertTrue(BalloonDetector.spansPage(BalloonDetector.Bounds(10, 1, 60, 199), 100, 200))
+        // balão cortado por uma borda, ou no canto, continua valendo
+        assertFalse(BalloonDetector.spansPage(BalloonDetector.Bounds(0, 0, 60, 60), 100, 200))
+    }
+
     @Test fun uniformImageSpillsToNull() {
         val w = 30; val h = 30
         val px = IntArray(w * h) { WHITE }

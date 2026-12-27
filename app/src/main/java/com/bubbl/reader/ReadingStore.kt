@@ -43,9 +43,11 @@ object ReadingStore {
         old.filter { o -> new.none { it.key == o.key } }.forEach { releasePermission(ctx, it.key) }
     }
 
-    fun savePage(ctx: Context, key: String, page: Int) {
+    fun savePage(ctx: Context, key: String, page: Int, offset: Float = 0f) {
         val e = get(ctx, key) ?: return
-        upsert(ctx, e.copy(page = Recents.clampPage(page, e.total), lastOpened = System.currentTimeMillis()))
+        upsert(ctx, e.copy(
+            page = Recents.clampPage(page, e.total), offset = offset, lastOpened = System.currentTimeMillis()
+        ))
     }
 
     fun setRtl(ctx: Context, key: String, rtl: Boolean) {
@@ -87,6 +89,7 @@ object ReadingStore {
                 put("total", e.total)
                 put("rtl", e.rtl)
                 put("last", e.lastOpened)
+                put("offset", e.offset.toDouble())
             })
         }
         return arr.toString()
@@ -105,7 +108,8 @@ object ReadingStore {
                 page = o.optInt("page"),
                 total = o.optInt("total"),
                 rtl = o.optBoolean("rtl"),
-                lastOpened = o.optLong("last")
+                lastOpened = o.optLong("last"),
+                offset = o.optDouble("offset", 0.0).toFloat()
             )
         }
     }

@@ -34,7 +34,9 @@ import kotlinx.coroutines.withContext
 class WebtoonAdapter(
     private val pages: List<Uri>,
     private val onTap: (view: ImageView, uri: Uri, srcX: Float, srcY: Float, srcW: Int, srcH: Int) -> Unit,
-    externalScope: CoroutineScope? = null
+    externalScope: CoroutineScope? = null,
+    /** Imagem pronta: posição e proporção altura/largura do item. */
+    private val onPageReady: (position: Int, aspect: Float) -> Unit = { _, _ -> }
 ) : RecyclerView.Adapter<WebtoonAdapter.VH>() {
 
     companion object {
@@ -83,6 +85,8 @@ class WebtoonAdapter(
         val uri = pages[position]
         holder.boundUri = uri
         holder.image.tag = uri
+        holder.image.contentDescription =
+            holder.image.context.getString(R.string.recent_progress, position + 1, pages.size)
 
         val targetW = holder.image.width.takeIf { it > 0 }
             ?: attachedWidth.takeIf { it > 0 }
@@ -110,6 +114,7 @@ class WebtoonAdapter(
             // Remove altura mínima de placeholder para adjustViewBounds ajustar exatamente à proporção.
             holder.image.minimumHeight = 0
             holder.image.setImageBitmap(decoded.bitmap)
+            onPageReady(position, decoded.bitmap.height.toFloat() / decoded.bitmap.width)
         }
     }
 

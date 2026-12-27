@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -13,6 +14,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -50,7 +52,8 @@ class MainActivity : AppCompatActivity() {
     ) { uri -> uri?.let { open(it, folder = true) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // tema sempre escuro: ícones claros mesmo com o sistema no tema claro
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         findViewById<View>(R.id.root).padForInsets()
@@ -256,7 +259,7 @@ class MainActivity : AppCompatActivity() {
                 throw e // cancelado pelo usuário (ou Activity destruída): sem erro
             } catch (e: Throwable) {
                 if (recent != null) recentFailed(recent)
-                else toast(e.message ?: getString(R.string.open_failed))
+                else toast((e as? PageLoader.UnsupportedFormat)?.message ?: getString(R.string.open_failed))
             } finally {
                 if (loadJob === job) showLoading(false)
             }

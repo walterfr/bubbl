@@ -27,6 +27,10 @@ A detecção é heurística: acerta melhor balões de contorno fechado, pode per
 2. Abra o APK no celular. Na primeira vez o Android pede para **permitir a instalação de fontes desconhecidas** para o app que abriu o arquivo (navegador ou gerenciador de arquivos) — permita e confirme a instalação.
 3. Requer **Android 8.0+ (API 26)**.
 
+**Atualizações automáticas:** com o [Obtainium](https://github.com/ImranR98/Obtainium) instalado, toque no botão abaixo e ele passa a acompanhar as releases daqui.
+
+[![Adicionar ao Obtainium](https://img.shields.io/badge/Obtainium-adicionar-7F52FF?logo=obtainium&logoColor=white)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.bubbl.reader%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fwalterfr%2Fbubbl%22%2C%22author%22%3A%22walterfr%22%2C%22name%22%3A%22Bubbl.%22%7D)
+
 Depois de instalado, o Bubbl. aparece no **"Abrir com…"** de gerenciadores de arquivos e outros apps para CBZ, CBR, CB7, CBT, PDF e EPUB.
 
 ## Recursos
